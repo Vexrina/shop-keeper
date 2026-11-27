@@ -35,3 +35,42 @@ jobs:
             --title "Уголь и слава ${RELEASE_TAG} — прототип" \
             --notes-file .github/RELEASE_NOTES.md \
             --prerelease
+
+  windows:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Godot editor
+        shell: pwsh
+        run: |
+          Invoke-WebRequest 'https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile "$env:RUNNER_TEMP/godot.zip"
+          Expand-Archive "$env:RUNNER_TEMP/godot.zip" -DestinationPath "$env:RUNNER_TEMP/godot"
+      - name: Build Windows executable
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $editor = Get-ChildItem "$env:RUNNER_TEMP/godot" -Filter '*_console.exe' | Select-Object -First 1
+          if (-not $editor) { throw 'Godot editor executable not found' }
+          ./tools/build_windows.ps1 -Godot $editor.FullName -Version $env:RELEASE_TAG.TrimStart('v')
+      - name: Check exported executable
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          $exe = "dist/shop-keeper-$version-windows-x64/ShopKeeper.exe"
+          $log = "$env:RUNNER_TEMP/windows-smoke.log"
+          $process = Start-Process $exe -ArgumentList '--headless','--quit-after','10','--log-file',$log -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Exported executable failed' }
+          if (Select-String -Path $log -Pattern 'ERROR:|SCRIPT ERROR:' -Quiet) { throw 'Runtime errors in exported executable' }
+      - name: Attach Windows build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          gh release upload "$env:RELEASE_TAG" "dist/shop-keeper-$version-windows-x64.zip"
