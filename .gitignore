@@ -1,0 +1,24 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Local assistant settings and private design conversations
+/.agents/
+/.claude/
+/.codex/
+/plan/
+
+# Generated builds and local editor configuration
+/build/
+/dist/
+/export_templates/
+/feature_profiles/
+/script_templates/
+/text_editor_themes/
+/.mono/
+**/bin/
+**/obj/
+export_credentials.cfg
+*.tmp
+.env
+.env.*

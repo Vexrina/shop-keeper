@@ -1,0 +1,37 @@
+name: Publish prototype release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package source project
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix=shop-keeper/ --output="dist/shop-keeper-${RELEASE_TAG}-source.zip" HEAD
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "dist/shop-keeper-${RELEASE_TAG}-source.zip" \
+            --verify-tag \
+            --title "Уголь и слава ${RELEASE_TAG} — прототип" \
+            --notes-file .github/RELEASE_NOTES.md \
+            --prerelease
