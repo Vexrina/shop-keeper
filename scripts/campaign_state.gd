@@ -1,0 +1,751 @@
+extends RefCounted
+## Hourly campaign simulation, independent from the interface.
+
+const SAVE_PATH = "user://shop_keeper_v2.json"
+const PHASES = ["Ремесло и торговля", "Дороги и контракты", "Приближение фронта", "Осада Арброда", "Исход"]
+const RECIPES = [
+	{"name": "Меч", "iron": 3, "wood": 1, "power": 6, "price": 48, "hours": 3},
+	{"name": "Топор", "iron": 2, "wood": 2, "power": 5, "price": 43, "hours": 2},
+	{"name": "Посох", "iron": 1, "wood": 3, "power": 4, "price": 38, "hours": 2},
+]
+const ZONES = [
+	{"name": "Степной тракт", "description": "Караванный путь, придорожный колодец и вырубки у рощи.", "hours": 6, "events": 2, "power": 9, "iron": 2, "wood": 6, "gold": 55, "trait": "Страж тракта", "bonus": 2, "fall": 84},
+	{"name": "Старая штольня", "description": "В старых выработках засели культисты.", "hours": 9, "events": 3, "power": 16, "iron": 8, "wood": 2, "gold": 80, "trait": "Разрушитель печатей", "bonus": 3, "fall": 60},
+	{"name": "Красный перевал", "description": "Горная дорога к железистому источнику. Редкие соли для обработки стали.", "hours": 12, "events": 4, "power": 24, "iron": 6, "wood": 2, "gold": 110, "trait": "Клинок перевала", "bonus": 5, "fall": 36},
+]
+const RECRUITS = [
+	{"name": "Мира", "role": "Следопыт", "power": 5, "cost": 35},
+	{"name": "Борин", "role": "Страж", "power": 6, "cost": 45},
+	{"name": "Элиан", "role": "Послушник Легиона", "power": 4, "cost": 30},
+	{"name": "Тея", "role": "Травница", "power": 4, "cost": 30},
+	{"name": "Ним", "role": "Разведчик", "power": 5, "cost": 35},
+]
+const GROUPS = [
+	{"name": "Серые плащи", "build": "Следопыт, щитоносец, травница · сбалансированный отряд", "power": 18, "fee": 25, "rep": 4},
+	{"name": "Дозор перевала", "build": "Два легионера и лекарь · тяжёлая экипировка", "power": 29, "fee": 45, "rep": 8},
+]
+const GOODS = {
+	"iron": {"name": "железа", "amount": 5, "price": 20},
+	"wood": {"name": "дерева", "amount": 5, "price": 16},
+	"food": {"name": "еды", "amount": 8, "price": 12},
+	"water": {"name": "воды", "amount": 8, "price": 8},
+	"medicine": {"name": "лекарств", "amount": 3, "price": 15},
+}
+const SAVE_KEYS = ["hours", "gold", "iron", "wood", "food", "water", "medicine", "salts", "level", "reputation", "residents", "next_id", "next_expedition", "items", "heroes", "groups", "expeditions", "orders", "journal", "completed", "phase", "party_unlocked", "personal_done", "war_start", "zones", "work", "siege_round", "defense", "evacuation", "mayor_safe", "route", "ending", "quest_flags", "rng_seed"]
+var hours: int = 8
+var gold: int = 120
+var iron: int = 12
+var wood: int = 10
+var food: int = 16
+var water: int = 16
+var medicine: int = 3
+var salts: int = 0
+var level: int = 1
+var reputation: int = 0
+var residents: int = 0
+var next_id: int = 1
+var next_expedition: int = 1
+var items: Array = []
+var heroes: Array = []
+var groups: Array = []
+var expeditions: Array = []
+var orders: Array = []
+var journal: Array = []
+var completed: int = 0
+var phase: int = 0
+var party_unlocked: bool = false
+var personal_done: bool = false
+var war_start: int = -1
+var zones: Array = []
+var work: Dictionary = {}
+var siege_round: int = 0
+var defense: int = 0
+var evacuation: int = 0
+var mayor_safe: bool = false
+var route: String = ""
+var ending: Dictionary = {}
+var quest_flags: Array = []
+var rng_seed: int = 72531
+
+func _init() -> void:
+	for data in RECRUITS:
+		var hero: Dictionary = data.duplicate(true)
+		hero.merge({"hired": false, "alive": true, "item": -1})
+		heroes.append(hero)
+	for data in GROUPS:
+		var group: Dictionary = data.duplicate(true)
+		group.merge({"trust": 0, "members": 3})
+		groups.append(group)
+	for data in ZONES:
+		zones.append({"control": "friendly", "delay": 0, "fall_at": data.fall})
+	new_orders()
+	record("Открыта лавка в Арброде. Выполняйте заказы: репутация 4 откроет гильдию наёмников.")
+
+func clock_text() -> String:
+	return "День %d · %02d:00" % [int(hours / 24) + 1, hours % 24]
+
+func record(message: String) -> String:
+	journal.push_front("%s  /  %s" % [clock_text(), message])
+	journal = journal.slice(0, 100)
+	return message
+
+func has_event() -> bool:
+	for expedition in expeditions:
+		if not expedition.get("event", {}).is_empty(): return true
+	return false
+
+func can_act() -> bool:
+	return phase < 4 and work.is_empty() and not has_event()
+
+func blocked_reason() -> String:
+	if phase == 4: return "Кампания завершена. Итоги — в летописи."
+	if has_event(): return "Время остановлено: сначала решите событие экспедиции."
+	return "Сначала завершите начатое дело."
+
+func new_orders() -> void:
+	var day: int = int(hours / 24)
+	var clients: Array = ["Городская стража", "Торговец караванов", "Жители квартала", "Канцелярия мэра"]
+	orders = [{"name": clients[day % clients.size()], "kind": day % 3, "reward": 66 + reputation, "due": (day + 3) * 24 - 1}]
+
+func item_by_id(id: int) -> Dictionary:
+	for item in items:
+		if int(item.id) == id: return item
+	return {}
+
+func available_items() -> Array:
+	return items.filter(func(item): return int(item.owner) == -1)
+
+func item_name(item: Dictionary) -> String:
+	return "%s%s · Q%d" % [RECIPES[int(item.kind)].name, " «%s»" % item.trait if item.trait != "" else "", int(item.quality) + 1]
+
+func begin_work(kind: String, duration: int, data: Dictionary = {}) -> String:
+	work = {"kind": kind, "remaining": duration, "total": duration, "data": data}
+	return continue_work()
+
+func continue_work() -> String:
+	if has_event(): return blocked_reason()
+	while not work.is_empty() and phase < 4:
+		if int(work.remaining) <= 0:
+			var done: Dictionary = work.duplicate(true)
+			work = {}
+			finish_work(str(done.kind), done.data)
+			break
+		work.remaining = int(work.remaining) - 1
+		advance_hour()
+		if has_event():
+			return record("Дело прервано известием с дороги. Откройте экспедиции; оставшееся время сохранено.")
+	return str(journal[0]) if not journal.is_empty() else "Готово."
+
+func finish_work(kind: String, data: Dictionary) -> void:
+	match kind:
+		"craft":
+			var recipe: Dictionary = RECIPES[int(data.kind)]
+			var quality: int = int(data.quality)
+			items.append({"id": next_id, "kind": data.kind, "quality": quality, "power": int(recipe.power) + quality * 3, "price": int(recipe.price) + quality * 24, "owner": -1, "trait": "", "trait_bonus": 0, "kills": 0})
+			next_id += 1
+			record("Выкован %s, качество %d." % [recipe.name, quality + 1])
+		"buy":
+			set(str(data.resource), int(get(str(data.resource))) + int(data.amount))
+			record("Доставлено %d ед. %s." % [data.amount, GOODS[str(data.resource)].name])
+		"sell":
+			gold += int(data.price)
+			reputation += int(data.rep)
+			record("Продано: %s за %d золота. Репутация +%d." % [data.name, data.price, data.rep])
+		"upgrade":
+			level += 1
+			record("Мастерская улучшена до уровня %d." % level)
+		"license":
+			phase = 1
+			record("Гильдия выдала торговую лицензию. Теперь можно нанимать готовые группы для экспедиций.")
+		"party":
+			party_unlocked = true
+			record("Открыт собственный отряд. Нанимайте героев по одному; стали доступны личные поручения.")
+		"recruit":
+			heroes[int(data.hero)].hired = true
+			record("%s принят в постоянный отряд." % heroes[int(data.hero)].name)
+		"war":
+			phase = 2
+			war_start = hours
+			record("Гонец подтвердил вторжение. Мэр просит снабжать оборону. С этого часа фронт движется по календарю.")
+		"supply":
+			var zone: Dictionary = zones[int(data.zone)]
+			if zone.control == "friendly":
+				zone.delay = mini(36, int(zone.delay) + 12)
+				defense += 1
+				record("Снабжение доставлено: %s. Задержка фронта +12 ч. (общий предел 36 ч.)." % ZONES[int(data.zone)].name)
+			else:
+				iron += 3
+				food += 4
+				record("Дорога перерезана: обоз вернулся, припасы возвращены на склад.")
+		"quest":
+			quest_flags.append(data.id)
+			residents += 2
+			reputation += 1
+			gold += 25
+			record("Выполнено поручение: %s. +25 золота, +1 репутация, жители +2." % data.name)
+		"siege": resolve_siege(str(data.choice))
+		"wait": record("Отдых завершён. Новости с дорог внесены в летопись.")
+	if orders.is_empty(): new_orders()
+
+func craft(kind: int, quality: int) -> String:
+	if not can_act(): return blocked_reason()
+	if kind < 0 or kind >= RECIPES.size() or quality < 0 or quality >= level: return "Рецепт или качество недоступны."
+	var recipe: Dictionary = RECIPES[kind]
+	var multiplier: int = quality + 1
+	if iron < int(recipe.iron) * multiplier or wood < int(recipe.wood) * multiplier: return "Не хватает материалов. Закупите их в городе."
+	iron -= int(recipe.iron) * multiplier
+	wood -= int(recipe.wood) * multiplier
+	return begin_work("craft", int(recipe.hours) + quality, {"kind": kind, "quality": quality})
+
+func buy(resource: String) -> String:
+	if not can_act(): return blocked_reason()
+	if not GOODS.has(resource): return "Неизвестный товар."
+	var goods: Dictionary = GOODS[resource]
+	var price: int = int(goods.price) + (5 if phase >= 2 else 0)
+	if gold < price: return "Недостаточно золота."
+	gold -= price
+	return begin_work("buy", 1, {"resource": resource, "amount": goods.amount})
+
+func sell(id: int, as_order: bool = false) -> String:
+	if not can_act(): return blocked_reason()
+	var item: Dictionary = item_by_id(id)
+	if item.is_empty() or int(item.owner) != -1: return "Предмет недоступен."
+	var price: int = int(item.price) + reputation
+	if as_order:
+		if orders.is_empty() or int(item.kind) != int(orders[0].kind): return "Для заказа нужен другой предмет."
+		price = int(orders[0].reward) + int(item.quality) * 15
+		orders.clear()
+	var data: Dictionary = {"name": item_name(item), "price": price, "rep": 2 if as_order else 1}
+	items.erase(item)
+	return begin_work("sell", 1, data)
+
+func upgrade() -> String:
+	if not can_act(): return blocked_reason()
+	if level >= 3 or gold < level * 80: return "Для улучшения нужны деньги; максимальный уровень — 3."
+	gold -= level * 80
+	return begin_work("upgrade", 6)
+
+func unlock_expeditions() -> String:
+	if not can_act(): return blocked_reason()
+	if phase != 0 or reputation < 4 or gold < 40: return "Лицензия: репутация 4 и 40 золота."
+	gold -= 40
+	return begin_work("license", 2)
+
+func unlock_party() -> String:
+	if not can_act(): return blocked_reason()
+	if phase < 1 or party_unlocked or reputation < 8 or gold < 60: return "Свой отряд: репутация 8 и 60 золота."
+	gold -= 60
+	return begin_work("party", 2)
+
+func recruit(index: int) -> String:
+	if not can_act(): return blocked_reason()
+	if index < 0 or index >= heroes.size() or not party_unlocked: return "Найм недоступен."
+	var hero: Dictionary = heroes[index]
+	if hero.hired or not hero.alive or gold < int(hero.cost): return "Герой недоступен или не хватает золота."
+	if alive_party().size() >= 3: return "В постоянном отряде три места."
+	if not own_expedition().is_empty(): return "Дождитесь возвращения своего отряда."
+	gold -= int(hero.cost)
+	return begin_work("recruit", 2, {"hero": index})
+
+func alive_party() -> Array:
+	var result: Array = []
+	for i in heroes.size():
+		if heroes[i].hired and heroes[i].alive: result.append(i)
+	return result
+
+func equip(index: int, id: int) -> String:
+	if phase == 4: return "Кампания завершена."
+	if index < 0 or index >= heroes.size() or not heroes[index].hired or not heroes[index].alive: return "Герой недоступен."
+	if not own_expedition().is_empty(): return "Снаряжение осталось с героями в походе."
+	var item: Dictionary = item_by_id(id)
+	if id != -1 and (item.is_empty() or int(item.owner) != -1): return "Предмет недоступен."
+	var old: Dictionary = item_by_id(int(heroes[index].item))
+	if not old.is_empty(): old.owner = -1
+	heroes[index].item = id
+	if not item.is_empty(): item.owner = index
+	return record("Снаряжение героя %s обновлено." % heroes[index].name)
+
+func party_power() -> int:
+	var total: int = 0
+	for index in alive_party():
+		total += int(heroes[index].power)
+		var item: Dictionary = item_by_id(int(heroes[index].item))
+		if not item.is_empty(): total += int(item.power)
+	return total
+
+func own_expedition() -> Dictionary:
+	for expedition in expeditions:
+		if int(expedition.group) == -1: return expedition
+	return {}
+
+func expedition_by_id(id: int) -> Dictionary:
+	for expedition in expeditions:
+		if int(expedition.id) == id: return expedition
+	return {}
+
+func capacity_used(expedition: Dictionary) -> int:
+	var total: int = 0
+	for key in ["food", "water", "medicine", "iron", "wood", "salts"]: total += int(expedition.get(key, 0))
+	return total
+
+func expedition_power(expedition: Dictionary) -> int:
+	var power: int = party_power() if int(expedition.group) == -1 else int(int(groups[int(expedition.group)].power) * int(groups[int(expedition.group)].members) / 3)
+	return maxi(1, power - int(expedition.hunger) * 3 - int(expedition.thirst) * 4)
+
+func control_level(expedition: Dictionary) -> int:
+	return 3 if int(expedition.group) == -1 else mini(3, int(int(groups[int(expedition.group)].trust) / 2))
+
+func depart(zone_index: int, group_index: int = -1, rations: int = 8, drinks: int = 8, meds: int = 1, purpose: String = "gather") -> String:
+	if not can_act(): return blocked_reason()
+	if phase < 1 or phase >= 3 or zone_index < 0 or zone_index >= ZONES.size(): return "Сейчас поход недоступен."
+	if purpose not in ["gather", "personal", "defend", "reclaim"]: return "Неизвестная цель."
+	if purpose == "reclaim":
+		if zones[zone_index].control != "occupied": return "Эта зона не находится под временной оккупацией."
+	elif zones[zone_index].control != "friendly": return "Доступ к зоне закрыт."
+	if purpose in ["defend", "reclaim"] and phase != 2: return "Оборонительные операции открываются во время войны."
+	if purpose == "personal" and (group_index != -1 or personal_done): return "Это личное поручение для собственного отряда; выполнить можно один раз."
+	if group_index < -1 or group_index >= groups.size(): return "Неизвестная группа."
+	var fee: int = 0
+	if group_index == -1:
+		if not party_unlocked or alive_party().is_empty() or not own_expedition().is_empty(): return "Нужен свободный собственный отряд."
+	else:
+		var group: Dictionary = groups[group_index]
+		if reputation < int(group.rep) or int(group.members) <= 0: return "Группа недоступна."
+		for active in expeditions:
+			if int(active.group) == group_index: return "Эта группа уже в походе."
+		fee = int(group.fee)
+	if mini(rations, mini(drinks, meds)) < 0 or rations + drinks + meds > 32: return "Вместимость — 32 места. Припасы должны быть неотрицательными."
+	if food < rations or water < drinks or medicine < meds or gold < fee: return "Не хватает припасов или денег на контракт."
+	gold -= fee
+	food -= rations
+	water -= drinks
+	medicine -= meds
+	var expedition: Dictionary = {"id": next_expedition, "group": group_index, "zone": zone_index, "purpose": purpose, "food": rations, "water": drinks, "medicine": meds, "iron": 0, "wood": 0, "salts": 0, "gold": 0, "capacity": 32, "elapsed": 0, "hunger": 0, "thirst": 0, "step": 0, "next_event": 3, "returning": false, "return_left": 0, "event": {}, "success": false, "finished": false}
+	expeditions.append(expedition)
+	next_expedition += 1
+	record("%s отправляется: %s. Припасы и добыча делят 32 места." % [expedition_name(expedition), ZONES[zone_index].name])
+	return begin_work("wait", 1)
+
+func expedition_name(expedition: Dictionary) -> String:
+	return "Свой отряд" if int(expedition.group) == -1 else str(groups[int(expedition.group)].name)
+
+func wait_hours(duration: int) -> String:
+	if not can_act(): return blocked_reason()
+	if duration < 1 or duration > 24: return "Отдых: от 1 до 24 часов."
+	return begin_work("wait", duration)
+
+func advance_hour() -> void:
+	hours += 1
+	if not orders.is_empty() and hours > int(orders[0].due):
+		reputation = maxi(0, reputation - 2)
+		record("Заказ просрочен. Репутация −2.")
+		new_orders()
+	for expedition in expeditions.duplicate():
+		tick_expedition(expedition)
+	expeditions = expeditions.filter(func(value): return not value.finished)
+	if phase == 2: update_front()
+
+func tick_expedition(expedition: Dictionary) -> void:
+	if not expedition.event.is_empty() or expedition.finished: return
+	expedition.elapsed = int(expedition.elapsed) + 1
+	if int(expedition.elapsed) % 4 == 0:
+		for pair in [["food", "hunger"], ["water", "thirst"]]:
+			if int(expedition[pair[0]]) > 0:
+				expedition[pair[0]] = int(expedition[pair[0]]) - 1
+				expedition[pair[1]] = 0
+			else:
+				expedition[pair[1]] = int(expedition[pair[1]]) + 1
+		if int(expedition.hunger) > 0 or int(expedition.thirst) > 0:
+			record("%s: закончились припасы. Голод %d, жажда %d. Сила снижена; третья проверка без припасов смертельна." % [expedition_name(expedition), expedition.hunger, expedition.thirst])
+		if int(expedition.hunger) >= 3 or int(expedition.thirst) >= 3:
+			kill_member(expedition, "голода или жажды")
+			if expedition.finished: return
+	if expedition.returning:
+		expedition.return_left = int(expedition.return_left) - 1
+		if int(expedition.return_left) <= 0: return_to_city(expedition)
+		return
+	if phase >= 2 and zones[int(expedition.zone)].control == "lost":
+		record("%s: зона окончательно потеряна, отряд пробивается домой." % expedition_name(expedition))
+		start_return(expedition)
+		return
+	expedition.next_event = int(expedition.next_event) - 1
+	if int(expedition.next_event) <= 0: generate_event(expedition)
+
+func random_index(count: int) -> int:
+	rng_seed = (rng_seed * 48271) % 2147483647
+	return rng_seed % count
+
+func generate_event(expedition: Dictionary) -> void:
+	var zone: Dictionary = ZONES[int(expedition.zone)]
+	var last: bool = int(expedition.step) >= int(zone.events) - 1
+	var event: Dictionary
+	if last:
+		var enemy: int = int(zone.power) + (4 if expedition.purpose in ["defend", "reclaim"] else 0)
+		event = {"kind": "battle", "title": "Засада культистов", "body": "Впереди вооружённые последователи древнего бога. Поражение может стоить герою жизни и снаряжения.", "enemy": enemy}
+		if expedition.purpose == "personal":
+			event.title = "Пленный гонец"
+			event.body = "Люди в масках держат гонца мэра в придорожном дворе. Это личное поручение: вы решаете судьбу пленника."
+	elif int(expedition.step) == 1:
+		event = {"kind": "well", "title": "Станция караванщиков", "body": "Здесь можно пополнить еду и воду. Четыре порции каждого вида стоят 10 золота и занимают 8 мест."}
+	else:
+		var roll: int = random_index(3)
+		if roll == 0:
+			event = {"kind": "cart", "title": "Брошенная повозка", "body": "На обочине остались материалы. Забрать 3 железа и 2 дерева или помочь хозяину за 1 еду: +15 золота и доверие жителей."}
+		elif roll == 1:
+			event = {"kind": "well", "title": "Колодец у тракта", "body": "Смотритель предлагает 4 еды и 4 воды за 10 золота. Пополнение возможно только здесь, у точки интереса."}
+		else:
+			event = {"kind": "spirit", "title": "Шёпот у старого дерева", "body": "Редкий лесной дух указывает на свёрток с лекарствами. Принести дар: 1 еда за 2 лекарства, или пройти мимо."}
+	expedition.event = event
+	var required_control: int = 3 if event.kind == "battle" else 2
+	if control_level(expedition) < required_control:
+		var choice: String = "pass"
+		if event.kind == "battle":
+			choice = "careful" if expedition_power(expedition) >= int(ceil(float(event.enemy) * 0.8)) else "return"
+		elif event.kind == "cart": choice = "salvage"
+		elif event.kind == "well" and (int(expedition.food) < 3 or int(expedition.water) < 3) and gold >= 10 and capacity_used(expedition) <= 24: choice = "refill"
+		record("%s принимает решение самостоятельно: %s." % [expedition_name(expedition), event.title])
+		resolve_event(int(expedition.id), choice, true)
+	else:
+		record("Донесение от %s: %s. Время остановлено." % [expedition_name(expedition), event.title])
+
+func add_cargo(expedition: Dictionary, resource: String, amount: int) -> int:
+	var taken: int = mini(amount, int(expedition.capacity) - capacity_used(expedition))
+	expedition[resource] = int(expedition.get(resource, 0)) + taken
+	if taken < amount: record("%s: не поместилось %d ед. груза. Освободите место перед следующей находкой." % [expedition_name(expedition), amount - taken])
+	return taken
+
+func resolve_event(id: int, choice: String, autonomous: bool = false) -> String:
+	var expedition: Dictionary = expedition_by_id(id)
+	if expedition.is_empty() or expedition.event.is_empty(): return "Событие уже завершено."
+	var event: Dictionary = expedition.event
+	var level_required: int = 3 if event.kind == "battle" else 2
+	if not autonomous and control_level(expedition) < level_required: return "Группа пока принимает такие решения сама."
+	if choice == "return":
+		expedition.event = {}
+		start_return(expedition)
+		return record("%s прекращает поход и возвращается с текущим грузом." % expedition_name(expedition))
+	match str(event.kind):
+		"battle":
+			if choice not in ["careful", "attack", "avoid"]: return "Выберите тактику или отступление."
+			if choice == "avoid":
+				expedition.event = {}
+				start_return(expedition)
+				return record("Бой обойдён. Задание не выполнено; отряд идёт домой.")
+			var enemy: int = int(event.enemy)
+			if choice == "careful": enemy = int(ceil(enemy * 0.8))
+			var power: int = expedition_power(expedition)
+			if not autonomous and int(expedition.group) >= 0 and (power < enemy or int(expedition.hunger) > 0 or int(expedition.thirst) > 0):
+				return record("%s отказывается от опасного приказа. Доверие не отменяет самостоятельность: выберите обход или возвращение." % expedition_name(expedition))
+			record("Автобой: %s, сила %d против %d — %s." % [expedition_name(expedition), power, enemy, "победа" if power >= enemy else "поражение"])
+			if power >= enemy:
+				expedition.success = true
+				var zone: Dictionary = ZONES[int(expedition.zone)]
+				var factor: float = 0.65 if choice == "careful" else 1.0
+				expedition.gold = int(expedition.gold) + int(int(zone.gold) * factor)
+				add_cargo(expedition, "iron", int(zone.iron))
+				add_cargo(expedition, "wood", int(zone.wood))
+				if int(expedition.zone) == 2: add_cargo(expedition, "salts", 2)
+				award_weapons(expedition)
+			else:
+				if int(expedition.medicine) > 0:
+					expedition.medicine = int(expedition.medicine) - 1
+					record("Лекарство спасло раненого. Отряд теряет половину добытого золота и отступает.")
+				else: kill_member(expedition, "боя с культистами")
+				expedition.gold = int(int(expedition.gold) / 2)
+		"cart":
+			if choice == "salvage":
+				add_cargo(expedition, "iron", 3)
+				add_cargo(expedition, "wood", 2)
+			elif choice == "help":
+				if int(expedition.food) < 1: return "Для помощи нужна 1 еда."
+				expedition.food = int(expedition.food) - 1
+				expedition.gold = int(expedition.gold) + 15
+				residents += 1
+			elif choice != "pass": return "Выберите действие."
+		"well":
+			if choice == "refill":
+				if gold < 10 or capacity_used(expedition) > 24: return "Нужно 10 золота и 8 свободных мест. Можно выбросить часть груза."
+				gold -= 10
+				add_cargo(expedition, "food", 4)
+				add_cargo(expedition, "water", 4)
+				expedition.hunger = 0
+				expedition.thirst = 0
+			elif choice != "pass": return "Выберите действие."
+		"spirit":
+			if choice == "gift":
+				if int(expedition.food) < 1 or capacity_used(expedition) > 31: return "Нужна 1 еда и место для дара."
+				expedition.food = int(expedition.food) - 1
+				add_cargo(expedition, "medicine", 2)
+			elif choice != "pass": return "Выберите действие."
+	if expedition.finished:
+		expeditions.erase(expedition)
+		return record("Поход завершился гибелью группы. Груз потерян.")
+	expedition.event = {}
+	expedition.step = int(expedition.step) + 1
+	expedition.next_event = 3
+	if event.kind == "battle": start_return(expedition)
+	return record("%s: событие «%s» завершено. Можно изменить цель и груз перед продолжением." % [expedition_name(expedition), event.title])
+
+func award_weapons(expedition: Dictionary) -> void:
+	if int(expedition.group) != -1: return
+	var zone: Dictionary = ZONES[int(expedition.zone)]
+	for index in alive_party():
+		var item: Dictionary = item_by_id(int(heroes[index].item))
+		if item.is_empty(): continue
+		item.kills = int(item.kills) + 1
+		if int(item.trait_bonus) < int(zone.bonus):
+			item.power = int(item.power) + int(zone.bonus) - int(item.trait_bonus)
+			item.trait_bonus = int(zone.bonus)
+			item.trait = zone.trait
+			item.price = int(item.price) + 15
+
+func kill_member(expedition: Dictionary, cause: String) -> void:
+	if int(expedition.group) == -1:
+		var living: Array = alive_party()
+		if not living.is_empty():
+			var index: int = int(living.back())
+			heroes[index].alive = false
+			var item: Dictionary = item_by_id(int(heroes[index].item))
+			if not item.is_empty(): items.erase(item)
+			heroes[index].item = -1
+			record("%s погиб от %s. Его снаряжение утрачено навсегда." % [heroes[index].name, cause])
+		expedition.finished = alive_party().is_empty()
+	else:
+		var group: Dictionary = groups[int(expedition.group)]
+		group.members = maxi(0, int(group.members) - 1)
+		record("%s: боец погиб от %s. Постоянно снижена сила группы." % [group.name, cause])
+		expedition.finished = int(group.members) == 0
+
+func start_return(expedition: Dictionary) -> void:
+	expedition.returning = true
+	expedition.event = {}
+	expedition.return_left = maxi(2, int(ZONES[int(expedition.zone)].hours) / 2)
+
+func return_to_city(expedition: Dictionary) -> void:
+	for key in ["food", "water", "medicine", "iron", "wood", "salts", "gold"]:
+		set(key, int(get(key)) + int(expedition[key]))
+	if expedition.success:
+		completed += 1
+		residents += 2
+		reputation += 1
+		if int(expedition.group) >= 0:
+			var group: Dictionary = groups[int(expedition.group)]
+			group.trust = mini(6, int(group.trust) + 1)
+		if expedition.purpose == "personal":
+			personal_done = true
+			mayor_safe = true
+			record("Гонец спасён. Личное поручение мэра выполнено; он готов рассказать о вторжении.")
+		if expedition.purpose in ["defend", "reclaim"] and phase == 2:
+			var zone: Dictionary = zones[int(expedition.zone)]
+			if zone.control != "lost":
+				zone.delay = mini(36, int(zone.delay) + 12)
+				zone.fall_at = maxi(int(zone.fall_at), hours - war_start + 12 - int(zone.delay))
+				zone.control = "friendly"
+				defense += 2
+				record("Операция успешна. Контроль над зоной восстановлен, задержка фронта +12 ч.")
+		record("%s вернулся: +%d золота, %d железа, %d дерева, %d солей. Уцелевшие припасы возвращены на склад." % [expedition_name(expedition), expedition.gold, expedition.iron, expedition.wood, expedition.salts])
+	else: record("%s вернулся без выполнения задания. Груз и уцелевшие припасы возвращены." % expedition_name(expedition))
+	expedition.finished = true
+
+func return_early(id: int) -> String:
+	var expedition: Dictionary = expedition_by_id(id)
+	if expedition.is_empty() or expedition.returning: return "Отряд уже возвращается или недоступен."
+	if control_level(expedition) < 1: return "Для изменения маршрута нужно доверие 2."
+	start_return(expedition)
+	return record("%s отозван. Путь домой займёт %d ч.; на обратный путь тоже нужны припасы." % [expedition_name(expedition), expedition.return_left])
+
+func retarget(id: int, target: int) -> String:
+	var expedition: Dictionary = expedition_by_id(id)
+	if expedition.is_empty() or expedition.returning or not expedition.event.is_empty(): return "Менять цель можно между событиями, до возвращения."
+	if control_level(expedition) < 1: return "Для изменения маршрута нужно доверие 2."
+	if target < 0 or target >= zones.size() or zones[target].control != "friendly": return "Зона недоступна."
+	if expedition.purpose != "gather": return "Для смены цели сначала завершите специальное поручение."
+	if target == int(expedition.zone): return "Отряд уже идёт в эту зону."
+	expedition.zone = target
+	expedition.step = 0
+	expedition.next_event = 3
+	return record("Новая цель: %s. Пройденные события сброшены; припасы продолжают расходоваться." % ZONES[target].name)
+
+func discard(id: int, resource: String, amount: int = 1) -> String:
+	var expedition: Dictionary = expedition_by_id(id)
+	if expedition.is_empty() or resource not in ["food", "water", "medicine", "iron", "wood", "salts"] or amount < 1: return "Груз недоступен."
+	if control_level(expedition) < 1: return "Для управления грузом нужно доверие 2."
+	var dropped: int = mini(amount, int(expedition[resource]))
+	expedition[resource] = int(expedition[resource]) - dropped
+	return record("%s: выброшено %d ед. груза. Освобождено место." % [expedition_name(expedition), dropped])
+
+func treat(id: int) -> String:
+	var item: Dictionary = item_by_id(id)
+	if phase == 4 or item.is_empty() or int(item.owner) != -1 or salts < 1 or item.get("treated", false): return "Нужны свободное оружие и 1 соль перевала; обработка однократная."
+	if not can_act(): return blocked_reason()
+	salts -= 1
+	item.treated = true
+	item.power = int(item.power) + 2
+	item.price = int(item.price) + 20
+	record("Оружие обработано солями Красного источника. Сила +2, стоимость +20.")
+	return begin_work("wait", 2)
+
+func start_war() -> String:
+	if not can_act(): return blocked_reason()
+	if phase != 1 or reputation < 12 or completed < 2 or not personal_done: return "Нужны репутация 12, два успешных похода и спасённый гонец."
+	return begin_work("war", 2)
+
+func update_front() -> void:
+	var age: int = hours - war_start
+	var all_lost: bool = true
+	for index in zones.size():
+		var zone: Dictionary = zones[index]
+		var final_hour: int = int(ZONES[index].fall) + 54
+		if age >= final_hour and zone.control != "lost":
+			zone.control = "lost"
+			record("%s окончательно потерян. Добыча и возвращение контроля больше невозможны." % ZONES[index].name)
+		elif age >= int(zone.fall_at) + int(zone.delay) and zone.control == "friendly":
+			zone.control = "occupied"
+			record("%s занят врагом. Можно провести контратаку до окончательной потери через %d ч." % [ZONES[index].name, maxi(0, final_hour - age)])
+		if zone.control != "lost": all_lost = false
+		if zone.control != "friendly":
+			for expedition in expeditions:
+				if int(expedition.zone) != index or expedition.returning: continue
+				if zone.control == "lost" or expedition.purpose in ["gather", "personal"]:
+					start_return(expedition)
+					record("%s: доступ к зоне закрыт наступлением. Поход прекращён; отряд возвращается с текущим грузом." % expedition_name(expedition))
+	if all_lost or age >= 144:
+		phase = 3
+		for expedition in expeditions: start_return(expedition)
+		record("Осада Арброда. Дальние походы прекращены, отряды отозваны. Мэр просит помочь страже и подготовить эвакуацию.")
+
+func supply_zone(index: int) -> String:
+	if not can_act(): return blocked_reason()
+	if phase != 2 or index < 0 or index >= zones.size() or zones[index].control != "friendly" or int(zones[index].delay) >= 36: return "Снабжение недоступно: зона закрыта или достигнут предел задержки."
+	if iron < 3 or food < 4: return "Обоз требует 3 железа и 4 еды."
+	iron -= 3
+	food -= 4
+	return begin_work("supply", 4, {"zone": index})
+
+func town_quest(id: String) -> String:
+	if not can_act(): return blocked_reason()
+	if id in quest_flags: return "Поручение уже выполнено."
+	var name: String
+	match id:
+		"residents":
+			if food < 4: return "Нужно 4 еды."
+			food -= 4
+			name = "Хлеб для старого квартала"
+		"traders":
+			if wood < 4: return "Нужно 4 дерева."
+			wood -= 4
+			name = "Ремонт караванных повозок"
+		"guard":
+			if iron < 4: return "Нужно 4 железа."
+			iron -= 4
+			defense += 1
+			name = "Крепления для городских ворот"
+		_: return "Неизвестное поручение."
+	return begin_work("quest", 3, {"id": id, "name": name})
+
+func siege_action(choice: String) -> String:
+	if not can_act(): return blocked_reason()
+	if phase != 3 or siege_round >= 3: return "Сейчас нет оборонительного боя."
+	if not expeditions.is_empty(): return "Дождитесь возвращения отрядов к городским воротам."
+	if choice not in ["fight", "supply", "evacuate"]: return "Выберите способ помощи городу."
+	if choice == "supply":
+		if iron < 4 or food < 4: return "Нужны 4 железа и 4 еды."
+		iron -= 4
+		food -= 4
+	if choice == "fight" and alive_party().is_empty(): return "Для боя нужен свой отряд."
+	return begin_work("siege", 4, {"choice": choice})
+
+func resolve_siege(choice: String) -> void:
+	var enemy: int = 18 + siege_round * 6
+	match choice:
+		"fight":
+			var strength: int = party_power() + defense * 2
+			if strength >= enemy:
+				defense += 2
+				evacuation += 8
+				if siege_round == 1: mayor_safe = true
+				record("Стража удержала рубеж: сила %d против %d. Выиграно время для 8 жителей." % [strength, enemy])
+			else:
+				var battle: Dictionary = {"group": -1, "finished": false}
+				kill_member(battle, "обороны города")
+				if siege_round == 1: mayor_safe = false
+				record("Рубеж прорван. Отступаем к следующей линии.")
+		"supply":
+			defense += 2
+			evacuation += 5
+			record("Стража получила припасы. Ещё 5 жителей покинули опасный квартал.")
+		"evacuate":
+			evacuation += 12
+			if siege_round == 1: mayor_safe = true
+			record("Отряд помогает жителям уйти. Спасено 12 человек; рубеж оставлен врагу.")
+	siege_round += 1
+	if siege_round == 3: record("Последние ворота не удержать. Выберите путь исхода: город падёт, но судьба людей ещё в ваших руках.")
+
+func escape(chosen_route: String) -> String:
+	if not can_act(): return blocked_reason()
+	if phase != 3 or siege_round != 3 or chosen_route not in ["river", "pass"]: return "Сначала завершите три этапа обороны."
+	route = chosen_route
+	var factions: Array = ["Городская стража"] if defense >= 4 else []
+	if "traders" in quest_flags: factions.append("Караванщики")
+	if "residents" in quest_flags: factions.append("Жители старого квартала")
+	for group in groups:
+		if int(group.trust) >= 4 and int(group.members) > 0: factions.append(group.name)
+	var saved: int = 20 + evacuation + residents * 2
+	var carried_gold: int = gold
+	if route == "river":
+		saved += 15
+		carried_gold = int(gold * 0.6)
+	else:
+		saved += 10 if "traders" in quest_flags else 0
+	if mayor_safe: factions.append("Канцелярия мэра")
+	ending = {"saved": saved, "gold": carried_gold, "mayor": mayor_safe, "route": "По реке" if route == "river" else "Караванным путём", "factions": factions, "heroes": alive_party().map(func(index): return heroes[index].name), "reputation": reputation, "weapons": items.size()}
+	gold = carried_gold
+	hours += 6
+	phase = 4
+	record("Арброд пал. %s: спасено %d жителей. %s Впереди новая дорога." % [ending.route, saved, "Мэр с вами." if mayor_safe else "Мэр остался в захваченном городе."])
+	return "Кампания завершена. Итоги исхода сохранены в летописи."
+
+func export_data() -> Dictionary:
+	var data: Dictionary = {"version": 2}
+	for key in SAVE_KEYS: data[key] = get(key)
+	return data.duplicate(true)
+
+func import_data(data: Dictionary) -> bool:
+	if int(data.get("version", 0)) != 2: return false
+	# Reject malformed saves before changing the live state.
+	for key in SAVE_KEYS:
+		if not data.has(key): return false
+		var current = get(key)
+		var incoming = data[key]
+		if current is int:
+			if not (incoming is int or incoming is float): return false
+		elif typeof(current) != typeof(incoming): return false
+	if data.heroes.size() != RECRUITS.size() or data.groups.size() != GROUPS.size() or data.zones.size() != ZONES.size(): return false
+	if int(data.phase) < 0 or int(data.phase) > 4 or int(data.hours) < 0: return false
+	for hero in data.heroes:
+		if not hero is Dictionary or not hero.has_all(["name", "role", "power", "cost", "hired", "alive", "item"]): return false
+	for group in data.groups:
+		if not group is Dictionary or not group.has_all(["name", "build", "power", "fee", "rep", "trust", "members"]): return false
+	for zone in data.zones:
+		if not zone is Dictionary or not zone.has_all(["control", "delay", "fall_at"]): return false
+	for expedition in data.expeditions:
+		if not expedition is Dictionary or not expedition.has_all(["id", "group", "zone", "purpose", "food", "water", "medicine", "iron", "wood", "salts", "gold", "capacity", "elapsed", "hunger", "thirst", "step", "next_event", "returning", "return_left", "event", "success", "finished"]): return false
+		if int(expedition.zone) < 0 or int(expedition.zone) >= ZONES.size() or int(expedition.group) < -1 or int(expedition.group) >= GROUPS.size(): return false
+	for key in SAVE_KEYS:
+		if get(key) is int: set(key, int(data[key]))
+		else: set(key, data[key])
+	return true
+
+func save_game(path: String = SAVE_PATH) -> bool:
+	var temporary: String = path + ".tmp"
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	if not file: return false
+	file.store_string(JSON.stringify(export_data()))
+	file.close()
+	return DirAccess.rename_absolute(temporary, path) == OK
+
+func load_game(path: String = SAVE_PATH) -> bool:
+	if not FileAccess.file_exists(path): return false
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not data is Dictionary: return false
+	return import_data(data)
