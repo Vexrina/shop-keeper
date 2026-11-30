@@ -1,12 +1,17 @@
 extends RefCounted
 ## Hourly campaign simulation, independent from the interface.
 
+const Characters = preload("res://scripts/character_catalog.gd")
+const DepartureRules = preload("res://scripts/departure_rules.gd")
+const WORKSHOP_KEYS = ["workstations", "learned_recipes", "manual_draft"]
+const SOCIAL_KEYS = ["characters", "visitor", "visitor_cursor", "craft_reputation", "trade_reputation", "sale_history", "craft_history", "orders_completed", "last_customer_reaction"]
 const SAVE_PATH = "user://shop_keeper_v2.json"
 const PHASES = ["Ремесло и торговля", "Дороги и контракты", "Приближение фронта", "Осада Арброда", "Исход"]
 const RECIPES = [
-	{"name": "Меч", "iron": 3, "wood": 1, "power": 6, "price": 48, "hours": 3},
-	{"name": "Топор", "iron": 2, "wood": 2, "power": 5, "price": 43, "hours": 2},
-	{"name": "Посох", "iron": 1, "wood": 3, "power": 4, "price": 38, "hours": 2},
+	{"id": "sword", "bench_id": "weapon", "category": "weapon", "name": "Меч", "iron": 3, "wood": 1, "power": 6, "price": 48, "hours": 3},
+	{"id": "axe", "bench_id": "weapon", "category": "weapon", "name": "Топор", "iron": 2, "wood": 2, "power": 5, "price": 43, "hours": 2},
+	{"id": "staff", "bench_id": "weapon", "category": "weapon", "name": "Посох", "iron": 1, "wood": 3, "power": 4, "price": 38, "hours": 2},
+	{"id": "shield", "bench_id": "armor", "category": "armor", "name": "Щит", "iron": 2, "wood": 2, "power": 5, "price": 54, "hours": 2},
 ]
 const ZONES = [
 	{"name": "Степной тракт", "description": "Караванный путь, придорожный колодец и вырубки у рощи.", "hours": 6, "events": 2, "power": 9, "iron": 2, "wood": 6, "gold": 55, "trait": "Страж тракта", "bonus": 2, "fall": 84},
@@ -32,6 +37,18 @@ const GOODS = {
 	"medicine": {"name": "лекарств", "amount": 3, "price": 15},
 }
 const SAVE_KEYS = ["hours", "gold", "iron", "wood", "food", "water", "medicine", "salts", "level", "reputation", "residents", "next_id", "next_expedition", "items", "heroes", "groups", "expeditions", "orders", "journal", "completed", "phase", "party_unlocked", "personal_done", "war_start", "zones", "work", "siege_round", "defense", "evacuation", "mayor_safe", "route", "ending", "quest_flags", "rng_seed"]
+var characters: Dictionary = {}
+var visitor: Dictionary = {}
+var visitor_cursor: int = 0
+var craft_reputation: int = 0
+var trade_reputation: int = 0
+var sale_history: Dictionary = {}
+var craft_history: Dictionary = {}
+var orders_completed: int = 0
+var last_customer_reaction: String = ""
+var workstations: Dictionary = {"weapon": true, "armor": false}
+var learned_recipes: Array = ["sword", "axe", "staff"]
+var manual_draft: Dictionary = {}
 var hours: int = 8
 var gold: int = 120
 var iron: int = 12
@@ -78,7 +95,9 @@ func _init() -> void:
 		groups.append(group)
 	for data in ZONES:
 		zones.append({"control": "friendly", "delay": 0, "fall_at": data.fall})
+	initialize_characters()
 	new_orders()
+	refresh_customer()
 	record("Открыта лавка в Арброде. Выполняйте заказы: репутация 4 откроет гильдию наёмников.")
 
 func clock_text() -> String:
@@ -102,10 +121,110 @@ func blocked_reason() -> String:
 	if has_event(): return "Время остановлено: сначала решите событие экспедиции."
 	return "Сначала завершите начатое дело."
 
+func initialize_characters() -> void:
+	characters = Characters.create()
+	for i in heroes.size(): heroes[i].character_id = Characters.HERO_IDS[i]
+	for i in groups.size(): groups[i].member_ids = Characters.GROUP_IDS[i].duplicate()
+	sync_character_lives()
+
+func sync_character_lives() -> void:
+	for hero in heroes:
+		characters[str(hero.character_id)].alive = bool(hero.alive)
+	for group in groups:
+		for i in group.member_ids.size():
+			characters[str(group.member_ids[i])].alive = i < int(group.members)
+
+func character(id: String) -> Dictionary:
+	return characters.get(id, {})
+
+func character_available(id: String) -> bool:
+	if character(id).is_empty() or not bool(character(id).alive): return false
+	for expedition in expeditions:
+		if int(expedition.group) == -1:
+			for hero in heroes:
+				if hero.hired and str(hero.character_id) == id: return false
+		elif id in groups[int(expedition.group)].member_ids: return false
+	return true
+
+func recipe_available(kind: int) -> bool:
+	return kind >= 0 and kind < RECIPES.size() and bool(workstations.get(RECIPES[kind].bench_id,false)) and RECIPES[kind].id in learned_recipes
+
+func available_recipes() -> Array:
+	var result: Array = []
+	for i in RECIPES.size():
+		if recipe_available(i): result.append(i)
+	return result
+
+func workstation_reason(id: String) -> String:
+	if not can_act(): return blocked_reason()
+	if id != "armor": return "Неизвестное рабочее место."
+	if workstations.armor: return "Бронный верстак уже установлен."
+	var acquainted: bool = false
+	for person in characters.values():
+		if int(person.relationship) >= 2: acquainted = true
+	var missing: Array = []
+	if craft_reputation < 3: missing.append("ремесло %d/3: изготовьте три разных рецепта или качества" % craft_reputation)
+	if orders_completed < 2: missing.append("выполненные заказы %d/2" % orders_completed)
+	if not acquainted: missing.append("знакомство: отношения 2 с заказчиком")
+	if gold < 90: missing.append("золото %d/90" % gold)
+	return "Нужно: " + "; ".join(missing) + "." if not missing.is_empty() else ""
+
+func unlock_workstation(id: String) -> String:
+	var reason: String = workstation_reason(id)
+	if reason != "": return reason
+	gold -= 90
+	return begin_work("workstation",4,{"id":id})
+
+func refresh_customer() -> void:
+	var ids: Array = characters.keys()
+	for offset in ids.size():
+		var index: int = (visitor_cursor + offset) % ids.size()
+		var id: String = str(ids[index])
+		if not character_available(id): continue
+		var person: Dictionary = character(id)
+		var needs: Array = person.needs.filter(func(kind): return recipe_available(int(kind)))
+		if needs.is_empty(): continue
+		visitor = {"character_id": id, "kind": needs[int(person.visits) % needs.size()], "budget": person.wealth, "preference": person.preference}
+		visitor_cursor = (index + 1) % ids.size()
+		person.visits = int(person.visits) + 1
+		return
+	visitor = {}
+
+func current_customer() -> Dictionary:
+	if visitor.is_empty() or not character_available(str(visitor.character_id)): refresh_customer()
+	if visitor.is_empty(): return {}
+	var result: Dictionary = character(str(visitor.character_id)).duplicate(true)
+	result.merge(visitor, true)
+	return result
+
+func customer_request_text() -> String:
+	var customer: Dictionary = current_customer()
+	if customer.is_empty(): return "Пока нет свободных посетителей."
+	return "Ищет: %s · достаток до %d золота. %s" % [RECIPES[int(customer.kind)].name, customer.budget, customer.preference]
+
+func sale_quote(item: Dictionary, as_order: bool = false) -> int:
+	if as_order:
+		return int(orders[0].reward) + int(item.quality) * 15 if not orders.is_empty() else 0
+	var customer: Dictionary = current_customer()
+	if customer.is_empty(): return 0
+	return mini(int(customer.budget), int(item.price) + reputation)
+
 func new_orders() -> void:
 	var day: int = int(hours / 24)
-	var clients: Array = ["Городская стража", "Торговец караванов", "Жители квартала", "Канцелярия мэра"]
-	orders = [{"name": clients[day % clients.size()], "kind": day % 3, "reward": 66 + reputation, "due": (day + 3) * 24 - 1}]
+	var kinds: Array = []
+	for i in RECIPES.size():
+		if recipe_available(i): kinds.append(i)
+	var kind: int = int(kinds[orders_completed % kinds.size()])
+	var candidates: Array = characters.keys().filter(func(id): return character_available(str(id)) and kind in character(str(id)).needs)
+	var id: String = str(candidates[orders_completed % candidates.size()]) if not candidates.is_empty() else "vera"
+	orders = [{"name": character(id).name, "character_id": id, "kind": kind, "reward": 66 + reputation, "due": (day + 3) * 24 - 1}]
+
+func repair_orders() -> void:
+	if orders.is_empty(): return
+	var person: Dictionary = character(str(orders[0].get("character_id","")))
+	if person.is_empty() or not bool(person.alive) or not recipe_available(int(orders[0].kind)):
+		new_orders()
+		record("Недоступный заказ заменён новым обращением без штрафа известности.")
 
 func item_by_id(id: int) -> Dictionary:
 	for item in items:
@@ -142,7 +261,17 @@ func finish_work(kind: String, data: Dictionary) -> void:
 			var recipe: Dictionary = RECIPES[int(data.kind)]
 			var quality: int = int(data.quality)
 			items.append({"id": next_id, "kind": data.kind, "quality": quality, "power": int(recipe.power) + quality * 3, "price": int(recipe.price) + quality * 24, "owner": -1, "trait": "", "trait_bonus": 0, "kills": 0})
+			var item: Dictionary = items.back()
+			item.recipe_id = recipe.id
+			item.processing = data.get("processing","standard")
+			if item.processing == "reinforced":
+				item.power = int(item.power) + 2
+				item.price = int(item.price) + 10
 			next_id += 1
+			var craft_key: String = "%d:%d" % [int(data.kind), quality]
+			if not craft_history.has(craft_key):
+				craft_history[craft_key] = true
+				craft_reputation += 1
 			record("Выкован %s, качество %d." % [recipe.name, quality + 1])
 		"buy":
 			set(str(data.resource), int(get(str(data.resource))) + int(data.amount))
@@ -150,10 +279,27 @@ func finish_work(kind: String, data: Dictionary) -> void:
 		"sell":
 			gold += int(data.price)
 			reputation += int(data.rep)
+			var id: String = str(data.get("character_id", ""))
+			if not character(id).is_empty():
+				character(id).relationship = int(character(id).relationship) + int(data.get("relationship", 0))
+				var sale_key: String = str(data.get("sale_key", ""))
+				sale_history[sale_key] = int(sale_history.get(sale_key, 0)) + 1
+				trade_reputation += int(data.get("trade_rep", 0))
+				if bool(data.get("as_order", false)): orders_completed += 1
+				last_customer_reaction = "%s: %s" % [character(id).name, "Спасибо, это именно то, что нужно!" if int(data.get("relationship", 0)) > 0 else "Сгодится как запасное снаряжение."]
+				refresh_customer()
 			record("Продано: %s за %d золота. Репутация +%d." % [data.name, data.price, data.rep])
 		"upgrade":
 			level += 1
 			record("Мастерская улучшена до уровня %d." % level)
+		"workstation":
+			workstations[str(data.id)] = true
+			if "shield" not in learned_recipes: learned_recipes.append("shield")
+			for id in ["borin","oswin","daren","vera"]:
+				if 3 not in character(id).needs: character(id).needs.append(3)
+			var buyer_id: String = "borin" if character_available("borin") else "vera"
+			orders = [{"name": character(buyer_id).name,"character_id":buyer_id,"kind":3,"reward":82 + reputation,"due":hours + 72}]
+			record("Установлен бронный верстак. Освоен щит; получен первый заказ на новое изделие.")
 		"license":
 			phase = 1
 			record("Гильдия выдала торговую лицензию. Теперь можно нанимать готовые группы для экспедиций.")
@@ -187,15 +333,23 @@ func finish_work(kind: String, data: Dictionary) -> void:
 		"wait": record("Отдых завершён. Новости с дорог внесены в летопись.")
 	if orders.is_empty(): new_orders()
 
-func craft(kind: int, quality: int) -> String:
+func craft_reason(kind: int, quality: int, processing: String = "standard") -> String:
 	if not can_act(): return blocked_reason()
-	if kind < 0 or kind >= RECIPES.size() or quality < 0 or quality >= level: return "Рецепт или качество недоступны."
+	if not recipe_available(kind) or quality < 0 or quality >= level: return "Рецепт или качество недоступны."
+	if processing not in ["standard","reinforced"]: return "Неизвестная обработка."
 	var recipe: Dictionary = RECIPES[kind]
 	var multiplier: int = quality + 1
-	if iron < int(recipe.iron) * multiplier or wood < int(recipe.wood) * multiplier: return "Не хватает материалов. Закупите их в городе."
-	iron -= int(recipe.iron) * multiplier
-	wood -= int(recipe.wood) * multiplier
-	return begin_work("craft", int(recipe.hours) + quality, {"kind": kind, "quality": quality})
+	if iron < int(recipe.iron) * multiplier + (1 if processing == "reinforced" else 0) or wood < int(recipe.wood) * multiplier: return "Не хватает материалов. Закупите их в городе."
+	return ""
+
+func craft(kind: int, quality: int, processing: String = "standard") -> String:
+	var reason: String = craft_reason(kind,quality,processing)
+	if reason != "": return reason
+	var recipe: Dictionary = RECIPES[kind]
+	iron -= int(recipe.iron) * (quality+1) + (1 if processing == "reinforced" else 0)
+	wood -= int(recipe.wood) * (quality+1)
+	manual_draft = {}
+	return begin_work("craft", int(recipe.hours) + quality, {"kind": kind, "quality": quality,"processing":processing})
 
 func buy(resource: String) -> String:
 	if not can_act(): return blocked_reason()
@@ -210,12 +364,19 @@ func sell(id: int, as_order: bool = false) -> String:
 	if not can_act(): return blocked_reason()
 	var item: Dictionary = item_by_id(id)
 	if item.is_empty() or int(item.owner) != -1: return "Предмет недоступен."
-	var price: int = int(item.price) + reputation
+	var customer: Dictionary = current_customer()
+	if customer.is_empty(): return "Сейчас нет доступного покупателя."
+	var character_id: String = str(customer.character_id)
 	if as_order:
 		if orders.is_empty() or int(item.kind) != int(orders[0].kind): return "Для заказа нужен другой предмет."
-		price = int(orders[0].reward) + int(item.quality) * 15
-		orders.clear()
-	var data: Dictionary = {"name": item_name(item), "price": price, "rep": 2 if as_order else 1}
+		character_id = str(orders[0].character_id)
+		if not character_available(character_id): return "Заказчик сейчас в походе. Дождитесь возвращения."
+	var price: int = sale_quote(item, as_order)
+	var sale_key: String = "%s:%d" % [character_id, int(item.kind)]
+	var matching: bool = as_order or int(item.kind) == int(customer.kind)
+	var rep: int = 2 if as_order else (1 if matching and not sale_history.has(sale_key) else 0)
+	var data: Dictionary = {"name": item_name(item), "price": price, "rep": rep, "character_id": character_id, "relationship": 2 if as_order else (1 if matching else 0), "trade_rep": 1 if as_order or not sale_history.has(sale_key) else 0, "sale_key": sale_key, "as_order": as_order}
+	if as_order: orders.clear()
 	items.erase(item)
 	return begin_work("sell", 1, data)
 
@@ -295,27 +456,13 @@ func expedition_power(expedition: Dictionary) -> int:
 func control_level(expedition: Dictionary) -> int:
 	return 3 if int(expedition.group) == -1 else mini(3, int(int(groups[int(expedition.group)].trust) / 2))
 
+func departure_reason(zone_index: int, group_index: int = -1, rations: int = 8, drinks: int = 8, meds: int = 1, purpose: String = "gather") -> String:
+	return DepartureRules.reason(self,zone_index,group_index,rations,drinks,meds,purpose)
+
 func depart(zone_index: int, group_index: int = -1, rations: int = 8, drinks: int = 8, meds: int = 1, purpose: String = "gather") -> String:
-	if not can_act(): return blocked_reason()
-	if phase < 1 or phase >= 3 or zone_index < 0 or zone_index >= ZONES.size(): return "Сейчас поход недоступен."
-	if purpose not in ["gather", "personal", "defend", "reclaim"]: return "Неизвестная цель."
-	if purpose == "reclaim":
-		if zones[zone_index].control != "occupied": return "Эта зона не находится под временной оккупацией."
-	elif zones[zone_index].control != "friendly": return "Доступ к зоне закрыт."
-	if purpose in ["defend", "reclaim"] and phase != 2: return "Оборонительные операции открываются во время войны."
-	if purpose == "personal" and (group_index != -1 or personal_done): return "Это личное поручение для собственного отряда; выполнить можно один раз."
-	if group_index < -1 or group_index >= groups.size(): return "Неизвестная группа."
-	var fee: int = 0
-	if group_index == -1:
-		if not party_unlocked or alive_party().is_empty() or not own_expedition().is_empty(): return "Нужен свободный собственный отряд."
-	else:
-		var group: Dictionary = groups[group_index]
-		if reputation < int(group.rep) or int(group.members) <= 0: return "Группа недоступна."
-		for active in expeditions:
-			if int(active.group) == group_index: return "Эта группа уже в походе."
-		fee = int(group.fee)
-	if mini(rations, mini(drinks, meds)) < 0 or rations + drinks + meds > 32: return "Вместимость — 32 места. Припасы должны быть неотрицательными."
-	if food < rations or water < drinks or medicine < meds or gold < fee: return "Не хватает припасов или денег на контракт."
+	var reason: String = departure_reason(zone_index,group_index,rations,drinks,meds,purpose)
+	if reason != "": return reason
+	var fee: int = int(groups[group_index].fee) if group_index >= 0 else 0
 	gold -= fee
 	food -= rations
 	water -= drinks
@@ -336,6 +483,7 @@ func wait_hours(duration: int) -> String:
 
 func advance_hour() -> void:
 	hours += 1
+	repair_orders()
 	if not orders.is_empty() and hours > int(orders[0].due):
 		reputation = maxi(0, reputation - 2)
 		record("Заказ просрочен. Репутация −2.")
@@ -515,6 +663,9 @@ func kill_member(expedition: Dictionary, cause: String) -> void:
 		group.members = maxi(0, int(group.members) - 1)
 		record("%s: боец погиб от %s. Постоянно снижена сила группы." % [group.name, cause])
 		expedition.finished = int(group.members) == 0
+
+	sync_character_lives()
+	repair_orders()
 
 func start_return(expedition: Dictionary) -> void:
 	expedition.returning = true
@@ -706,13 +857,32 @@ func escape(chosen_route: String) -> String:
 	return "Кампания завершена. Итоги исхода сохранены в летописи."
 
 func export_data() -> Dictionary:
-	var data: Dictionary = {"version": 2}
-	for key in SAVE_KEYS: data[key] = get(key)
+	var data: Dictionary = {"version": 4}
+	for key in SAVE_KEYS + SOCIAL_KEYS + WORKSHOP_KEYS: data[key] = get(key)
 	return data.duplicate(true)
 
 func import_data(data: Dictionary) -> bool:
-	if int(data.get("version", 0)) != 2: return false
+	data = data.duplicate(true)
+	if int(data.get("version", 0)) not in [2, 3, 4]: return false
+	if int(data.version) >= 4:
+		for key in WORKSHOP_KEYS:
+			if not data.has(key) or typeof(data[key]) != typeof(get(key)): return false
+		if not data.workstations.has_all(["weapon","armor"]): return false
+		if not data.workstations.weapon is bool or not data.workstations.armor is bool: return false
 	# Reject malformed saves before changing the live state.
+	if int(data.version) >= 3:
+		for key in SOCIAL_KEYS:
+			if not data.has(key): return false
+			if get(key) is int:
+				if not (data[key] is int or data[key] is float): return false
+			elif typeof(data[key]) != typeof(get(key)): return false
+		for id in Characters.create():
+			if not data.characters.has(id) or not data.characters[id] is Dictionary: return false
+			if not data.characters[id].has_all(["id", "name", "visual", "occupations", "needs", "wealth", "preference", "relationship", "visits", "alive"]): return false
+		if not data.visitor.is_empty():
+			if not data.visitor.has_all(["character_id", "kind", "budget", "preference"]): return false
+			if not data.characters.has(str(data.visitor.character_id)): return false
+			if int(data.visitor.kind) < 0 or int(data.visitor.kind) >= RECIPES.size(): return false
 	for key in SAVE_KEYS:
 		if not data.has(key): return false
 		var current = get(key)
@@ -734,6 +904,44 @@ func import_data(data: Dictionary) -> bool:
 	for key in SAVE_KEYS:
 		if get(key) is int: set(key, int(data[key]))
 		else: set(key, data[key])
+	initialize_characters()
+	if int(data.version) >= 3:
+		for key in SOCIAL_KEYS:
+			if get(key) is int: set(key, int(data[key]))
+			else: set(key, data[key])
+	else:
+		# Preserve existing progress and identity without turning group trust into friendship.
+		craft_reputation = maxi(0, level - 1)
+		trade_reputation = reputation
+		orders_completed = 0
+		sale_history = {}
+		craft_history = {}
+		visitor_cursor = 0
+		last_customer_reaction = ""
+		visitor = {}
+		for order in orders:
+			order.character_id = "borin"
+			order.name = character("borin").name
+		if work.get("kind", "") == "sell":
+			work.data.character_id = "borin"
+			work.data.relationship = 0
+			work.data.sale_key = "legacy"
+			work.data.as_order = false
+	if int(data.version) >= 4:
+		for key in WORKSHOP_KEYS: set(key,data[key])
+	else:
+		workstations = {"weapon":true,"armor":level >= 2}
+		learned_recipes = ["sword","axe","staff"]
+		manual_draft = {}
+		if workstations.armor: learned_recipes.append("shield")
+	if workstations.armor:
+		for id in ["borin","oswin","daren","vera"]:
+			if 3 not in character(id).needs: character(id).needs.append(3)
+	for item in items:
+		if not item.has("recipe_id"): item.recipe_id = RECIPES[int(item.kind)].id
+		if not item.has("processing"): item.processing = "standard"
+	if visitor.is_empty(): refresh_customer()
+	repair_orders()
 	return true
 
 func save_game(path: String = SAVE_PATH) -> bool:

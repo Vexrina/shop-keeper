@@ -3,11 +3,14 @@ extends Control
 
 signal completed(kind: int, quality: int)
 signal sound_requested(kind: String)
+signal draft_changed
 const Art = preload("res://scripts/weapon_art.gd")
 const RECIPES = preload("res://scripts/campaign_state.gd").RECIPES
 var kind: int = 0
 var quality: int = 0
 var max_quality: int = 1
+var available_recipes: Array = [0,1,2]
+var processing: String = "standard"
 var stage: String = "assembly"
 var placed: Array = [false, false, false]
 var selected_part: int = -1
@@ -29,6 +32,7 @@ func local_point(value: Vector2) -> Vector2:
 	return value / size * Vector2(1280,720)
 
 func slot(index: int) -> Rect2:
+	if kind == 3: return [Rect2(550,245,190,180),Rect2(740,265,100,140),Rect2(440,275,110,110)][index]
 	if kind == 0: return [Rect2(520,265,500,125), Rect2(435,245,90,170), Rect2(270,280,165,100)][index]
 	return [Rect2(900,245,135,175), Rect2(810,265,90,130), Rect2(270,285,510,100)][index]
 
@@ -36,11 +40,13 @@ func tray(index: int) -> Rect2:
 	return Rect2(330 + index * 205, 565, 185, 85)
 
 func hit_position(index: int) -> Vector2:
+	if kind == 3: return Vector2(585 + index * 55,330)
 	if kind == 0: return Vector2(665 + index * 110, 330)
 	if kind == 2: return Vector2(950 + index * 22, 330)
 	return Vector2(900 + index * 32, 320 + (index % 2) * 15)
 
 func reset_recipe(index: int) -> void:
+	if index not in available_recipes or index < 0 or index >= RECIPES.size(): return
 	kind = index
 	stage = "assembly"
 	placed = [false,false,false]
@@ -51,6 +57,34 @@ func reset_recipe(index: int) -> void:
 	hits = [0,0,0]
 	patches = []
 	instruction = "Перетащите детали на контур — или выберите деталь и нажмите на её место."
+	draft_changed.emit()
+	queue_redraw()
+
+func export_draft() -> Dictionary:
+	if stage == "finished": return {}
+	var points: Array = []
+	for point in patches: points.append([point.x,point.y])
+	return {"kind":kind,"quality":quality,"processing":processing,"stage":stage,"placed":placed.duplicate(),"hits":hits.duplicate(),"patches":points}
+
+func restore_draft(data: Dictionary) -> void:
+	var index: int = int(data.get("kind",0))
+	if index not in available_recipes or index < 0 or index >= RECIPES.size(): return
+	if str(data.get("stage","assembly")) == "finished": return
+	if data.get("placed",[]).size() != 3 or data.get("hits",[]).size() != 3: return
+	kind = index
+	quality = clampi(int(data.get("quality",0)),0,maxi(0,max_quality-1))
+	processing = "reinforced" if data.get("processing", "standard") == "reinforced" else "standard"
+	stage = str(data.get("stage","assembly"))
+	if stage not in ["assembly","forge","polish","ready"]: stage = "assembly"
+	placed = data.placed.duplicate()
+	hits = data.hits.duplicate()
+	patches = []
+	for point in data.get("patches",[]):
+		if point is Array and point.size() == 2: patches.append(Vector2(float(point[0]),float(point[1])))
+	selected_part = -1
+	dragging = false
+	rubbing = false
+	instruction = {"assembly":"Добавьте детали на подсвеченные места.","forge":"По одному удару по каждой отметке.","polish":"Проведите оселком по тёмным следам.","ready":"Готово. Заберите предмет с верстака."}[stage]
 	queue_redraw()
 
 func place_part(index: int, position: Vector2) -> bool:
@@ -64,25 +98,26 @@ func place_part(index: int, position: Vector2) -> bool:
 	sound_requested.emit("place")
 	if placed.all(func(value): return value):
 		stage = "forge"
-		instruction = "Молот: по два удара по каждой отметке на металле."
+		instruction = "Молот: по одному удару по каждой из трёх отметок."
 	else: instruction = "Деталь на месте. Добавьте остальные."
+	draft_changed.emit()
 	queue_redraw()
 	return true
 
 func hammer(position: Vector2) -> bool:
 	if stage != "forge": return false
 	for index in 3:
-		if position.distance_to(hit_position(index)) <= 37 and int(hits[index]) < 2:
+		if position.distance_to(hit_position(index)) <= 22 and int(hits[index]) < 1:
 			hits[index] = int(hits[index]) + 1
 			spark_origin = hit_position(index)
 			spark_time = 0.25
 			sound_requested.emit("hammer")
-			if hits.all(func(value): return int(value) >= 2):
+			if hits.all(func(value): return int(value) >= 1):
 				stage = "polish"
 				patches = []
-				for i in 12:
-					patches.append(Vector2(624 + i * 28, 320 + (i % 3 - 1) * 9) if kind == 0 else (Vector2(966+i*5,330+(i%3-1)*9) if kind == 2 else Vector2(903 + i * 7, 317 + (i % 3 - 1) * 12)))
+				for i in 3: patches.append(hit_position(i))
 				instruction = "Оселок: зажмите левую кнопку и ведите по тёмным следам на поверхности."
+			draft_changed.emit()
 			queue_redraw()
 			return true
 	return false
@@ -96,6 +131,7 @@ func polish(position: Vector2) -> bool:
 		if patches.is_empty():
 			stage = "ready"
 			instruction = "Готово. Заберите предмет с верстака."
+		draft_changed.emit()
 		queue_redraw()
 		return true
 	return false
@@ -116,13 +152,21 @@ func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT: return
 	pointer = local_point(event.position)
 	if event.pressed:
-		for index in 3:
-			if Rect2(280 + index * 200,110,180,38).has_point(pointer):
+		for index in RECIPES.size():
+			if Rect2(250 + index * 155,110,145,38).has_point(pointer):
 				reset_recipe(index)
 				return
+		if stage == "assembly":
+			for index in 2:
+				if Rect2(280 + index * 325,185,310,32).has_point(pointer):
+					processing = "standard" if index == 0 else "reinforced"
+					draft_changed.emit()
+					queue_redraw()
+					return
 		for index in max_quality:
 			if Rect2(900,116 + index * 36,100,30).has_point(pointer) and stage == "assembly":
 				quality = index
+				draft_changed.emit()
 				queue_redraw()
 				return
 		match stage:
@@ -157,16 +201,21 @@ func label_at(value: String, position: Vector2, font_size: int = 17, color: Colo
 
 func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0, size / Vector2(1280,720))
-	for index in 3:
-		var rect := Rect2(280 + index * 200,110,180,38)
+	for index in RECIPES.size():
+		var rect := Rect2(250 + index * 155,110,145,38)
 		draw_style_box(plaque(Color("ba9960") if index == kind else Color("514632")), rect)
-		label_at(RECIPES[index].name, rect.position + Vector2(20,26), 19, Color("211b14") if index == kind else Color("e0cfad"))
+		label_at(str(RECIPES[index].name) + (" · закрыт" if index not in available_recipes else ""), rect.position + Vector2(8,26), 16, Color("211b14") if index == kind else Color("e0cfad"))
 	for index in max_quality:
 		var rect := Rect2(900,116 + index * 36,100,30)
 		draw_style_box(plaque(Color("ba9960") if index == quality else Color("514632")), rect)
 		label_at("Q%d" % (index + 1), rect.position + Vector2(28,21), 16)
 	var recipe: Dictionary = RECIPES[kind]
-	label_at("%d железа · %d дерева · %d ч." % [int(recipe.iron) * (quality+1), int(recipe.wood) * (quality+1), int(recipe.hours) + quality], Vector2(280,174), 16)
+	label_at("%d железа · %d дерева · %d ч. · Сила %d · Цена %d" % [int(recipe.iron) * (quality+1) + (1 if processing == "reinforced" else 0), int(recipe.wood) * (quality+1), int(recipe.hours) + quality, int(recipe.power)+quality*3+(2 if processing == "reinforced" else 0),int(recipe.price)+quality*24+(10 if processing == "reinforced" else 0)], Vector2(280,174), 16)
+	for index in 2:
+		var rect := Rect2(280 + index * 325,185,310,32)
+		var chosen: bool = (processing == "standard") == (index == 0)
+		draw_style_box(plaque(Color("ba9960") if chosen else Color("514632")),rect)
+		label_at("Обычная обработка" if index == 0 else "Усиленная: +1 железо, +2 сила, +10 цена",rect.position+Vector2(7,21),13)
 	Art.paint(self, Rect2(240,241,800,185), kind, placed, stage in ["ready","finished"], 0.35 if stage == "forge" else 0.0)
 	if stage == "assembly":
 		for index in 3:
@@ -179,15 +228,15 @@ func _draw() -> void:
 				draw_style_box(plaque(Color("302f24")), rect)
 				var masks: Array = [index==0,index==1,index==2]
 				Art.paint(self, Rect2(rect.position + Vector2(5,5), rect.size - Vector2(10,25)), kind, masks, true, 0.0, true)
-				label_at(["Клинок / навершие", "Крепление", "Рукоять"][index], rect.position + Vector2(10,74), 13)
+				label_at((["Основа", "Обод", "Умбон"] if kind == 3 else ["Клинок / навершие", "Крепление", "Рукоять"])[index], rect.position + Vector2(10,74), 13)
 		if selected_part >= 0:
 			Art.paint(self, Rect2(pointer - Vector2(150,40), Vector2(300,80)), kind, [selected_part==0,selected_part==1,selected_part==2], true, 0.0, true)
 	elif stage == "forge":
 		for index in 3:
 			var position: Vector2 = hit_position(index)
 			draw_circle(position, 22, Color(0.9,0.68,0.3,0.12))
-			draw_arc(position, 22, 0, TAU, 40, Color("d2ae66") if int(hits[index]) < 2 else Color("8ba56b"), 1.5, true)
-			label_at(str(2-int(hits[index])), position + Vector2(-5,6), 18)
+			draw_arc(position, 22, 0, TAU, 40, Color("d2ae66") if int(hits[index]) < 1 else Color("8ba56b"), 1.5, true)
+			label_at(str(maxi(0,1-int(hits[index]))), position + Vector2(-5,6), 18)
 	elif stage == "polish":
 		for position in patches:
 			draw_circle(position, 10, Color(0.12,0.15,0.13,0.72))

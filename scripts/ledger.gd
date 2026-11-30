@@ -2,6 +2,7 @@ extends Control
 
 signal action_taken(result: String)
 signal section_requested(index: int)
+signal contract_requested(group_index: int)
 signal restart_requested
 
 const State = preload("res://scripts/campaign_state.gd")
@@ -15,6 +16,7 @@ var game = State.new()
 var page: int = 0
 var recipe: int = 0
 var quality: int = 0
+var processing: String = "standard"
 var selected_zone: int = 0
 var selected_group: int = 0
 var selected_purpose: int = 0
@@ -179,7 +181,7 @@ func render() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sidebar.add_child(spacer)
-	text(sidebar, "Ренессанс и Империя\nРемесло · дороги · исход", 13, MUTED)
+	text(sidebar, "Мастерская\nРемесло · торговля · дороги", 13, MUTED)
 	var shell := VBoxContainer.new()
 	shell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shell.add_theme_constant_override("separation", 12)
@@ -188,7 +190,7 @@ func render() -> void:
 	var headline := row(top)
 	text(headline, game.clock_text(), 20, GOLD)
 	text(headline, State.PHASES[game.phase], 18, GREEN)
-	text(top, "Золото %d   /   Железо %d   Дерево %d   Соли %d   /   Репутация %d" % [game.gold, game.iron, game.wood, game.salts, game.reputation], 16)
+	text(top, "Золото %d   /   Железо %d   Дерево %d   Соли %d   /   Известность %d · Ремесло %d · Торговля %d" % [game.gold, game.iron, game.wood, game.salts, game.reputation, game.craft_reputation, game.trade_reputation], 16)
 	var actions := flow(top)
 	button(actions, "Отдохнуть · 1 ч", func(): act(game.wait_hours(1)), not game.can_act())
 	button(actions, "6 ч", func(): act(game.wait_hours(6)), not game.can_act())
@@ -239,10 +241,10 @@ func render_embedded() -> void:
 		6: logbook()
 
 func campaign() -> void:
-	heading("Дорога из Арброда", "Лавка оружейника на краю Империи. Сначала заработайте имя — затем решите, что спасать, когда придёт война.")
+	heading("Дела мастерской", "Выполняйте просьбы знакомых, развивайте лавку и узнавайте новости с дорог.")
 	var stages := flow(content)
-	for index in 4:
-		button(stages, "%02d  %s" % [index + 1, State.PHASES[index]], func(): pass, index != mini(game.phase, 3))
+	for index in mini(game.phase + 1, State.PHASES.size()):
+		button(stages, "%02d  %s" % [index + 1, State.PHASES[index]], func(): pass, index != game.phase)
 	var next := card(content, true)
 	match game.phase:
 		0:
@@ -252,11 +254,13 @@ func campaign() -> void:
 			button(next, "К верстаку →", navigate.bind(1))
 		1:
 			text(next, "ДОРОГИ ОТКРЫТЫ", 15, GOLD)
-			text(next, "Готовые группы добывают ресурсы. При репутации 8 откройте свой отряд, спасите гонца мэра и завершите два похода.")
+			text(next, "Готовые группы добывают ресурсы. При репутации 8 можно открыть свой отряд и принять личное поручение мэра.")
 			if not game.party_unlocked:
 				button(next, "Открыть свой отряд · 60 золота · 2 ч", func(): act(game.unlock_party()), not game.can_act() or game.reputation < 8 or game.gold < 60)
-			text(next, "До известия о войне: репутация %d/12 · успешные походы %d/2 · гонец %s" % [game.reputation, game.completed, "спасён" if game.personal_done else "не найден"], 16, GREEN)
-			button(next, "Принять известие мэра · начать войну · 2 ч", func(): act(game.start_war()), not game.can_act() or game.reputation < 12 or game.completed < 2 or not game.personal_done, "После этого наступление идёт по календарю. Подготовьте запасы заранее.")
+			button(next, "Выбрать готовую группу →", navigate.bind(4))
+			if game.personal_done:
+				text(next, "Мэр ожидает известий: известность %d/12 · успешные походы %d/2." % [game.reputation, game.completed], 16, GREEN)
+				button(next, "Принять известие мэра · 2 ч", func(): act(game.start_war()), not game.can_act() or game.reputation < 12 or game.completed < 2)
 		2:
 			text(next, "УДЕРЖАТЬ НУЖНЫЕ ДОРОГИ", 15, RED)
 			text(next, "С начала вторжения прошло %d ч. Обозы и операции задерживают фронт максимум на 36 ч. в каждой зоне. Оккупированную зону ещё можно вернуть; окончательно потерянную — уже нельзя." % (game.hours - game.war_start))
@@ -267,27 +271,50 @@ func campaign() -> void:
 			ending_card(next)
 	illustration(4)
 	var lore := card(content)
-	text(lore, "МИР ИМПЕРИИ", 15, GOLD)
-	text(lore, "Арброд — степной торговый город. Каменные арки соседствуют с загнутыми крышами и тихими дворами. Пороха и электричества нет. Культы древних богов прячутся среди людей; духи встречаются редко.", 16, MUTED)
+	text(lore, "ЗАПИСИ МАСТЕРА", 15, GOLD)
+	text(lore, "Снабжайте жителей полезными изделиями. Знакомства и удачные заказы открывают новые возможности мастерской.", 16, MUTED)
 	text(lore, "Все цены, пороги и сроки в этой короткой кампании — начальный баланс для проверки игрового цикла.", 13, MUTED)
 
 func workshop() -> void:
-	heading("Мастерская", "Время ковки зависит от рецепта и качества. Походы и фронт продолжают движение, пока вы работаете.")
+	heading("Мастерская", "Рабочее место открывает ассортимент, качество определяет мастерство, а обработка меняет результат.")
+	if not game.recipe_available(recipe): recipe = int(game.available_recipes()[0])
+	quality = clampi(quality, 0, game.level - 1)
 	var forge := card(content, true)
 	var recipes := flow(forge)
-	for index in State.RECIPES.size(): button(recipes, State.RECIPES[index].name, func(): recipe = index; render())
+	for index in State.RECIPES.size():
+		button(recipes, State.RECIPES[index].name + (" · закрыто" if not game.recipe_available(index) else ""), func(): recipe = index; render(), not game.recipe_available(index), "Нужно открыть соответствующее рабочее место." if not game.recipe_available(index) else "")
 	var qualities := flow(forge)
 	for index in game.level: button(qualities, "Качество %d" % (index + 1), func(): quality = index; render())
+	var finishes := flow(forge)
+	button(finishes, "Обычная обработка" + (" ✓" if processing == "standard" else ""), func(): processing = "standard"; render())
+	button(finishes, "Усиленная обработка" + (" ✓" if processing == "reinforced" else ""), func(): processing = "reinforced"; render())
 	var data: Dictionary = State.RECIPES[recipe]
 	text(forge, "%s · Q%d" % [data.name, quality + 1], 25)
 	text(forge, "Сила %d · Цена от %d золота · %d железа + %d дерева" % [int(data.power) + quality * 3, int(data.price) + quality * 24, int(data.iron) * (quality + 1), int(data.wood) * (quality + 1)], 17, GOLD)
-	button(forge, "Выковать · %d ч" % (int(data.hours) + quality), func(): act(game.craft(recipe, quality)), not game.can_act() or game.iron < int(data.iron) * (quality + 1) or game.wood < int(data.wood) * (quality + 1))
+	text(forge, "Усиленная обработка: +1 железо, +2 силы, +10 к базовой цене." if processing == "reinforced" else "Обычная обработка: базовые затраты и характеристики.", 15, MUTED)
+	var craft_blocked: String = game.craft_reason(recipe, quality, processing)
+	if not craft_blocked.is_empty(): text(forge, craft_blocked, 15, RED)
+	button(forge, "Выковать · %d ч" % (int(data.hours) + quality), func(): act(game.craft(recipe, quality, processing)), not craft_blocked.is_empty(), craft_blocked)
 	illustration(0)
+	workstation_card(content)
 	var mastery := card(content)
 	text(mastery, "Мастерство %d / 3" % game.level, 20)
 	button(mastery, "Улучшить · %d золота · 6 ч" % (game.level * 80) if game.level < 3 else "Максимальный уровень", func(): act(game.upgrade()), not game.can_act() or game.level >= 3 or game.gold < game.level * 80)
 	text(mastery, "Соли Красного источника из дальнего перевала позволяют однократно обработать оружие: +2 силы и +20 к стоимости.", 15, MUTED)
 	inventory(false)
+
+func workstation_card(parent: Node) -> void:
+	var box := card(parent, true)
+	text(box, "РАБОЧИЕ МЕСТА", 15, GOLD)
+	text(box, "Оружейный верстак · открыт", 18, GREEN)
+	if bool(game.workstations.get("armor", false)):
+		text(box, "Бронный верстак · открыт: новый ассортимент и заказы", 18, GREEN)
+	else:
+		text(box, "Бронный верстак · 90 золота · 4 ч", 18)
+		text(box, "Нужно: ремесленная репутация 3, два выполненных заказа и знакомый с отношениями 2. Сначала выполняйте доступные оружейные заказы.", 15, MUTED)
+		var reason: String = game.workstation_reason("armor")
+		text(box, reason if not reason.is_empty() else "Можно обустроить рабочее место", 15, RED if not reason.is_empty() else GREEN)
+		button(box, "Открыть бронный верстак · 90 золота · 4 ч", func(): act(game.unlock_workstation("armor")), not reason.is_empty(), reason)
 
 func inventory(trading: bool) -> void:
 	text(content, "Свободные предметы", 21)
@@ -298,14 +325,24 @@ func inventory(trading: bool) -> void:
 		text(box, "Сила %d · Подвиги %d%s" % [item.power, item.kills, " · Обработано солями" if item.get("treated", false) else ""], 16, GOLD)
 		var actions := flow(box)
 		if trading:
-			button(actions, "Продать · %d золота · 1 ч" % (int(item.price) + game.reputation), func(): act(game.sell(int(item.id))), not game.can_act())
+			var customer: Dictionary = game.current_customer()
+			var matches: bool = not customer.is_empty() and int(customer.kind) == int(item.kind)
+			button(actions, "Предложить посетителю · %d золота · 1 ч" % game.sale_quote(item), func(): act(game.sell(int(item.id))), not game.can_act() or customer.is_empty(), "Запасное снаряжение: без прироста личных отношений." if not matches else "")
 			if not game.orders.is_empty() and int(item.kind) == int(game.orders[0].kind):
-				button(actions, "Сдать заказ · %d золота · 1 ч" % (int(game.orders[0].reward) + int(item.quality) * 15), func(): act(game.sell(int(item.id), true)), not game.can_act())
+				button(actions, "Сдать заказ · %d золота · 1 ч" % game.sale_quote(item, true), func(): act(game.sell(int(item.id), true)), not game.can_act())
 		else:
 			button(actions, "Обработать · 1 соль · 2 ч", func(): act(game.treat(int(item.id))), not game.can_act() or game.salts < 1 or item.get("treated", false))
 
 func shop() -> void:
-	heading("Торговый зал", "Обычная продажа: +1 репутация. Выполнение заказа: +2. Сделка занимает час.")
+	heading("Торговый зал", "Сделка занимает час. Личные отношения растут у заказчика; известность, торговый опыт и доверие групп учитываются отдельно.")
+	var visitor := card(content, true)
+	var customer: Dictionary = game.current_customer()
+	if not customer.is_empty():
+		text(visitor, "%s · Отношения %d" % [customer.name, customer.relationship], 23, GOLD)
+		text(visitor, game.customer_request_text(), 17)
+		text(visitor, "Занятия: %s" % ", ".join(customer.occupations), 15, MUTED)
+	else: text(visitor, game.customer_request_text())
+	if game.last_customer_reaction != "": text(visitor, game.last_customer_reaction,15,MUTED)
 	var order := card(content, true)
 	text(order, "ДОСКА ЗАКАЗОВ", 15, GOLD)
 	if game.orders.is_empty():
@@ -313,12 +350,15 @@ func shop() -> void:
 	else:
 		var data: Dictionary = game.orders[0]
 		text(order, "%s: %s" % [data.name, State.RECIPES[int(data.kind)].name], 23)
+		var person: Dictionary = game.character(str(data.get("character_id", "")))
+		if not person.is_empty(): text(order, "Личные отношения с заказчиком: %d" % person.relationship, 16, GREEN)
 		text(order, "От %d золота · Осталось %d ч. · Просрочка: −2 репутации" % [data.reward, maxi(0, int(data.due) - game.hours)], 16, MUTED)
 	illustration(1)
+	workstation_card(content)
 	inventory(true)
 
 func city() -> void:
-	heading("Арброд", "Снабжение мастерской, просьбы жителей и помощь городским укреплениям.")
+	heading("Арброд", "Снабжение мастерской и просьбы знакомых жителей.")
 	var merchant := card(content, true)
 	text(merchant, "РЫНОК И ПРИПАСЫ", 15, GOLD)
 	text(merchant, "На складе: еда %d · вода %d · лекарства %d" % [game.food, game.water, game.medicine], 19)
@@ -330,14 +370,15 @@ func city() -> void:
 		button(goods, "%d %s · %d золота" % [data.amount, data.name, price], func(): act(game.buy(key)), not game.can_act() or game.gold < price)
 	var quests := card(content)
 	text(quests, "ПРОСЬБЫ ГОРОЖАН", 15, GOLD)
-	text(quests, "Каждое поручение: 3 ч., +25 золота, +1 репутация, +2 отношения жителей. Помощь повлияет на состав беженцев.", 15, MUTED)
+	text(quests, "Каждое поручение: 3 ч., +25 золота, +1 репутация, +2 отношения жителей. Жители запомнят вашу помощь.", 15, MUTED)
 	for data in [{"id": "residents", "name": "Жители: хлеб для квартала · 4 еды", "resource": "food"}, {"id": "traders", "name": "Торговцы: ремонт повозок · 4 дерева", "resource": "wood"}, {"id": "guard", "name": "Стража: укрепить ворота · 4 железа", "resource": "iron"}]:
 		button(quests, ("Выполнено · " if data.id in game.quest_flags else "") + data.name, func(): act(game.town_quest(data.id)), not game.can_act() or data.id in game.quest_flags or int(game.get(data.resource)) < 4)
-	var personal := card(content)
-	text(personal, "ЛИЧНАЯ ПРОСЬБА МЭРА", 15, GOLD)
-	text(personal, "Пропавший гонец. Мэр не хочет огласки: отправить можно только собственный отряд. В экспедициях выберите цель «Спасти гонца» и Степной тракт.")
-	text(personal, "Гонец спасён" if game.personal_done else ("Доступно своему отряду" if game.party_unlocked else "Откроется вместе с собственным отрядом"), 16, GREEN)
-	button(personal, "К городским воротам →", navigate.bind(5))
+	if game.party_unlocked and game.phase in [1, 2]:
+		var personal := card(content)
+		text(personal, "ЛИЧНАЯ ПРОСЬБА МЭРА", 15, GOLD)
+		text(personal, "Пропавший гонец. Мэр не хочет огласки: отправить можно только собственный отряд. В экспедициях выберите цель «Спасти гонца» и Степной тракт.")
+		text(personal, "Гонец спасён" if game.personal_done else "Доступно своему отряду", 16, GREEN)
+		button(personal, "К городским воротам →", navigate.bind(5))
 	if game.phase == 2: front_cards(content)
 
 func party() -> void:
@@ -347,8 +388,14 @@ func party() -> void:
 		var box := card(content)
 		text(box, "%s · %d/3 бойцов" % [group.name, group.members], 22, GOLD)
 		text(box, group.build, 16, MUTED)
+		for id in group.get("member_ids", []):
+			var person: Dictionary = game.character(str(id))
+			if not person.is_empty(): text(box, "%s · личные отношения %d · %s" % [person.name, person.relationship, "погиб" if not bool(person.alive) else ("в городе" if game.character_available(str(id)) else "в походе")], 15, MUTED)
 		text(box, "Сила %d · Контракт %d золота · Требуется репутация %d · Доверие %d/6" % [int(int(group.power) * int(group.members) / 3), group.fee, group.rep, group.trust])
 		text(box, "Доверие 2: маршрут и груз · 4: события · 6: тактика. Опасный приказ группа может отклонить.", 14, MUTED)
+		var reason: String = game.departure_reason(0, index, packed_food, packed_water, packed_medicine, "gather")
+		text(box, "Готова к контракту" if reason.is_empty() else reason, 15, GREEN if reason.is_empty() else RED)
+		button(box, "Подготовить контракт: %s →" % group.name, prepare_contract.bind(index), false, "Выбрать маршрут и припасы; деньги спишутся только при отправке.")
 	if not game.party_unlocked:
 		var unlock := card(content, true)
 		text(unlock, "СВОЙ ОТРЯД", 15, GOLD)
@@ -359,6 +406,8 @@ func party() -> void:
 		var hero: Dictionary = game.heroes[index]
 		var box := card(content, hero.hired and hero.alive)
 		text(box, "%s / %s" % [hero.name, hero.role], 21, GOLD if hero.alive else RED)
+		var person: Dictionary = game.character(str(hero.get("character_id", "")))
+		if not person.is_empty(): text(box, "Личные отношения %d · %s" % [person.relationship, "в городе" if game.character_available(str(person.id)) else ("погиб" if not hero.alive else "в походе")], 15, MUTED)
 		if not hero.alive:
 			text(box, "Погиб. Герой и его снаряжение утрачены навсегда.", 15, RED)
 		elif not hero.hired:
@@ -375,6 +424,14 @@ func party() -> void:
 				if selected > 0: act(game.equip(index, options.get_item_id(selected))))
 			box.add_child(options)
 			button(box, "Вернуть оружие на склад", func(): act(game.equip(index, -1)), equipped.is_empty() or not game.own_expedition().is_empty() or game.phase == 4)
+
+func prepare_contract(group_index: int) -> void:
+	selected_group = group_index + 1
+	selected_purpose = 0
+	if embedded:
+		contract_requested.emit(group_index)
+	else:
+		navigate(5)
 
 func spinner(parent: Node, caption: String, value: int, update: Callable) -> void:
 	var box := VBoxContainer.new()
@@ -410,14 +467,19 @@ func expeditions_page() -> void:
 	choices.item_selected.connect(func(index): selected_group = index; render())
 	launch.add_child(choices)
 	var purposes := OptionButton.new()
-	for title in ["Добыть ресурсы", "Спасти гонца · только свой отряд", "Оборонительная операция · война", "Вернуть занятую зону · война"]: purposes.add_item(title)
-	purposes.select(selected_purpose)
-	purposes.item_selected.connect(func(index): selected_purpose = index; render())
+	purposes.add_item("Добыть ресурсы", 0)
+	if game.party_unlocked and not game.personal_done: purposes.add_item("Спасти гонца · только свой отряд", 1)
+	if game.phase == 2:
+		purposes.add_item("Оборонительная операция", 2)
+		purposes.add_item("Вернуть занятую зону", 3)
+	if purposes.get_item_index(selected_purpose) == -1: selected_purpose = 0
+	purposes.select(purposes.get_item_index(selected_purpose))
+	purposes.item_selected.connect(func(index): selected_purpose = purposes.get_item_id(index); render())
 	launch.add_child(purposes)
 	var packing := flow(launch)
-	spinner(packing, "Еда / склад %d" % game.food, packed_food, func(value): packed_food = int(value))
-	spinner(packing, "Вода / склад %d" % game.water, packed_water, func(value): packed_water = int(value))
-	spinner(packing, "Лекарства / склад %d" % game.medicine, packed_medicine, func(value): packed_medicine = int(value))
+	spinner(packing, "Еда / склад %d" % game.food, packed_food, func(value): packed_food = int(value); render())
+	spinner(packing, "Вода / склад %d" % game.water, packed_water, func(value): packed_water = int(value); render())
+	spinner(packing, "Лекарства / склад %d" % game.medicine, packed_medicine, func(value): packed_medicine = int(value); render())
 	text(launch, "Общая вместимость: 32 места. Припасы и материалы весят по одному месту. Снабжение в пути доступно у колодца или караванной станции.", 14, MUTED)
 	for index in State.ZONES.size():
 		var zone: Dictionary = State.ZONES[index]
@@ -428,18 +490,9 @@ func expeditions_page() -> void:
 		text(box, "%d событий · %d ч. туда + %d ч. обратно · Враг %d · До %d золота, %d железа, %d дерева%s" % [zone.events, zone.hours, int(int(zone.hours) / 2), zone.power, zone.gold, zone.iron, zone.wood, ", 2 соли" if index == 2 else ""], 16)
 		var purposes_keys: Array = ["gather", "personal", "defend", "reclaim"]
 		var purpose: String = purposes_keys[selected_purpose]
-		var unavailable: bool = not game.can_act()
-		unavailable = unavailable or (game.zones[index].control != ("occupied" if purpose == "reclaim" else "friendly"))
-		unavailable = unavailable or (purpose == "personal" and (selected_group != 0 or game.personal_done or index != 0))
-		unavailable = unavailable or (purpose in ["defend", "reclaim"] and game.phase != 2)
-		if selected_group == 0:
-			unavailable = unavailable or not game.party_unlocked or game.alive_party().is_empty() or not game.own_expedition().is_empty()
-		else:
-			var group: Dictionary = game.groups[selected_group - 1]
-			unavailable = unavailable or game.reputation < int(group.rep) or int(group.members) == 0 or game.gold < int(group.fee)
-			for active in game.expeditions:
-				if int(active.group) == selected_group - 1: unavailable = true
-		button(box, "Отправить · подготовка 1 ч", func(): act(game.depart(index, selected_group - 1, packed_food, packed_water, packed_medicine, purpose)), unavailable)
+		var reason: String = game.departure_reason(index, selected_group - 1, packed_food, packed_water, packed_medicine, purpose)
+		text(box, "Можно отправляться" if reason.is_empty() else reason, 15, GREEN if reason.is_empty() else RED)
+		button(box, "Отправить · подготовка 1 ч", func(): act(game.depart(index, selected_group - 1, packed_food, packed_water, packed_medicine, purpose)), not reason.is_empty(), reason)
 
 func zone_status(index: int) -> String:
 	match str(game.zones[index].control):
@@ -496,6 +549,7 @@ func event_card(parent: Node, expedition: Dictionary) -> void:
 	text(parent, "После решения продолжите прерванное дело кнопкой вверху. Время до решения не движется.", 14, GOLD)
 
 func front_cards(parent: Node) -> void:
+	if game.phase != 2: return
 	for index in State.ZONES.size():
 		var data: Dictionary = game.zones[index]
 		var zone: Dictionary = State.ZONES[index]
@@ -508,8 +562,9 @@ func front_cards(parent: Node) -> void:
 		button(actions, "Назначить операцию →", navigate.bind(5), data.control == "lost")
 
 func siege(parent: Node) -> void:
+	if game.phase != 3: return
 	text(parent, "АРБРОД В ОСАДЕ", 16, RED)
-	text(parent, "Три линии обороны. Победы и снабжение выигрывают время; помощь жителям определяет исход эвакуации. Город неизбежно падёт, но состав выживших зависит от ваших решений.")
+	text(parent, "Три линии обороны. Победы и снабжение выигрывают время; помощь жителям позволяет вывести больше людей.")
 	if not game.expeditions.is_empty():
 		text(parent, "Отряды возвращаются к воротам. Дождитесь их прибытия; время обратного пути показано в экспедициях.", 16, GOLD)
 		return
@@ -530,7 +585,7 @@ func siege(parent: Node) -> void:
 		button(routes, "Уйти с караваном · завершить кампанию", func(): act(game.escape("pass")), not game.can_act())
 
 func ending_card(parent: Node) -> void:
-	if game.ending.is_empty(): return
+	if game.phase != 4 or game.ending.is_empty(): return
 	text(parent, "АРБРОД ПАЛ. ИСТОРИЯ ПРОДОЛЖАЕТСЯ.", 22, GOLD)
 	text(parent, "%s · Спасено %d жителей · Вывезено %d золота" % [game.ending.route, game.ending.saved, game.ending.gold], 20)
 	text(parent, "Мэр ушёл вместе с вами." if game.ending.mayor else "Мэр остался в захваченном городе.", 17, GREEN if game.ending.mayor else RED)

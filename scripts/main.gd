@@ -12,6 +12,7 @@ var game = State.new()
 var scene: String = "workshop"
 var modal: String = ""
 var section: int = 0
+var selected_contract_group: int = -1
 var hover: int = -1
 var pointer := Vector2.ZERO
 var drag_item: int = -1
@@ -66,12 +67,15 @@ func local_point(position: Vector2) -> Vector2:
 
 func room_hotspots() -> Array:
 	match scene:
-		"workshop": return [
+		"workshop":
+			var hotspots: Array = [
 			{"id":"bench","name":"Сборочный верстак","rect":Rect2(40,435,565,200)},
 			{"id":"inventory","name":"Склад и материалы","rect":Rect2(235,175,240,270)},
 			{"id":"upgrade","name":"Печь и наковальня","rect":Rect2(550,240,245,280)},
 			{"id":"party","name":"Снаряжение отряда","rect":Rect2(795,170,240,225)},
 			{"id":"shop","name":"В торговый зал →","rect":Rect2(1100,170,180,460)}]
+			if game.workstations.armor: hotspots.append({"id":"armor_bench","name":"Бронный верстак · щиты","rect":Rect2(35,270,190,145)})
+			return hotspots
 		"shop": return [
 			{"id":"orders","name":"Доска заказов","rect":Rect2(20,120,225,320)},
 			{"id":"inventory","name":"Витрина изделий","rect":Rect2(280,160,390,320)},
@@ -86,6 +90,7 @@ func room_hotspots() -> Array:
 	return []
 
 func navigate_room(destination: String) -> void:
+	store_manual_draft()
 	if scene == "bench" and bench and is_instance_valid(bench) and bench.stage not in ["assembly","finished"]:
 		message = "Незавершённая работа останется на верстаке."
 	scene = destination
@@ -121,6 +126,10 @@ func act(result: String) -> void:
 
 func trigger(id: String) -> void:
 	match id:
+		"armor_bench":
+			if game.recipe_available(3):
+				navigate_room("bench")
+				bench.reset_recipe(3)
 		"bench","workshop","shop": navigate_room(id)
 		"inventory","orders","customer","upgrade":
 			modal = id
@@ -145,25 +154,39 @@ func refresh() -> void:
 		bench = Bench.new()
 		bench.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		bench.max_quality = game.level
+		bench.available_recipes = game.available_recipes()
+		bench.restore_draft(game.manual_draft)
 		bench.completed.connect(finish_craft)
+		bench.draft_changed.connect(store_manual_draft)
 		bench.sound_requested.connect(play_sound)
 		add_child(bench)
 	if bench and is_instance_valid(bench):
 		bench.max_quality = game.level
+		bench.available_recipes = game.available_recipes()
 		bench.visible = scene == "bench" and modal == ""
 		if scene == "bench" and bench.stage == "finished" and game.can_act(): bench.reset_recipe(bench.kind)
 	if modal != "": show_modal()
 	queue_redraw()
 
 func finish_craft(kind: int, quality: int) -> void:
-	if not game.can_act() or game.iron < int(State.RECIPES[kind].iron) * (quality+1) or game.wood < int(State.RECIPES[kind].wood) * (quality+1):
-		message = "Не хватает материалов или нужно сначала завершить дорожное событие. Работа остаётся на верстаке."
+	var reason: String = game.craft_reason(kind,quality,bench.processing)
+	if reason != "":
+		message = reason + " Работа остаётся на верстаке."
 		bench.stage = "ready"
+		bench.instruction = message
+		bench.queue_redraw()
+		store_manual_draft()
 		message_time = 10
 		queue_redraw()
 		return
 	play_sound("done")
-	act(game.craft(kind,quality))
+	game.manual_draft = {}
+	act(game.craft(kind,quality,bench.processing))
+
+func store_manual_draft() -> void:
+	if not bench or not is_instance_valid(bench): return
+	game.manual_draft = bench.export_draft()
+	if save_enabled: game.save_game()
 
 func label(parent: Node, value: String, font_size: int = 18, color: Color = INK) -> Label:
 	var control := Label.new()
@@ -190,7 +213,7 @@ func show_modal() -> void:
 	shade.color = Color(0.055,0.04,0.025,0.68)
 	add_child(shade)
 	var panel := PanelContainer.new()
-	var rect: Rect2 = scaled_rect(Rect2(150,65,980,570) if modal != "customer" else Rect2(230,365,820,270))
+	var rect: Rect2 = scaled_rect(Rect2(150,65,980,570) if modal != "customer" else Rect2(230,210,820,425))
 	panel.position = rect.position
 	panel.size = rect.size
 	var paper := StyleBoxFlat.new()
@@ -215,8 +238,15 @@ func show_modal() -> void:
 	button(header,"Закрыть  ×",func(): modal = ""; refresh())
 	var body := VBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation",12)
-	box.add_child(body)
+	if modal in ["upgrade","customer","orders","inspect"]:
+		var scroll := ScrollContainer.new()
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		box.add_child(scroll)
+		scroll.add_child(body)
+	else:
+		box.add_child(body)
 	match modal:
 		"ledger":
 			var book := Ledger.new()
@@ -225,9 +255,13 @@ func show_modal() -> void:
 			book.save_enabled = false
 			book.game = game
 			book.page = section
+			book.selected_group = selected_contract_group + 1
 			book.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			book.action_taken.connect(act)
 			book.section_requested.connect(navigate)
+			book.contract_requested.connect(func(group_index: int):
+				selected_contract_group = group_index
+				open_ledger(5))
 			book.restart_requested.connect(func():
 				game = State.new()
 				if bench and is_instance_valid(bench):
@@ -285,7 +319,14 @@ func order_panel(body: Node) -> void:
 		if int(item.kind) == int(order.kind): button(body,"Передать %s · 1 ч" % game.item_name(item),func(): sell_item(int(item.id),true),not game.can_act())
 
 func customer_panel(body: Node) -> void:
-	label(body,"— Добрый день, мастер. Покажете, что у вас есть?",23)
+	var customer: Dictionary = game.current_customer()
+	if customer.is_empty():
+		label(body,"Сейчас у прилавка никого нет. Доступные жители вернутся после отдыха.",20)
+		return
+	label(body,"%s · Отношения %d" % [customer.name,customer.relationship],23)
+	label(body,", ".join(customer.occupations),16)
+	label(body,game.customer_request_text(),18)
+	if game.last_customer_reaction != "": label(body,game.last_customer_reaction,16)
 	label(body,"Выберите изделие на складе или перетащите его из нижней полосы прямо на покупателя.",17)
 	button(body,"Показать изделия",func(): modal = "inventory"; refresh())
 	if game.phase == 0: label(body,"Стража ищет надёжное оружие. Сдавайте заказы с доски слева, чтобы заработать имя.",17)
@@ -300,9 +341,9 @@ func inspect_panel(body: Node) -> void:
 	art.kind = int(item.kind)
 	art.custom_minimum_size = Vector2(0,180)
 	body.add_child(art)
-	label(body,"Сила %d · Подвиги %d · Стоимость %d золота" % [item.power,item.kills,int(item.price)+game.reputation],18)
+	label(body,"Сила %d · Подвиги %d · Предложение %d золота" % [item.power,item.kills,game.sale_quote(item)],18)
 	if scene == "shop":
-		button(body,"Предложить покупателю · %d золота · 1 ч" % (int(item.price)+game.reputation),func(): sell_item(selected_item),not game.can_act())
+		button(body,"Предложить покупателю · %d золота · 1 ч" % game.sale_quote(item),func(): sell_item(selected_item),not game.can_act() or game.current_customer().is_empty())
 		if not game.orders.is_empty() and int(item.kind)==int(game.orders[0].kind):
 			button(body,"Передать по заказу · %d золота · 1 ч" % (int(game.orders[0].reward)+int(item.quality)*15),func(): sell_item(selected_item,true),not game.can_act())
 	else:
@@ -310,6 +351,15 @@ func inspect_panel(body: Node) -> void:
 	button(body,"Обработать солями · 1 соль · 2 ч",func(): act(game.treat(selected_item)),not game.can_act() or game.salts < 1 or item.get("treated",false))
 
 func upgrade_panel(body: Node) -> void:
+	label(body,"Известность %d · Ремесло %d · Торговля %d" % [game.reputation,game.craft_reputation,game.trade_reputation],19)
+	label(body,"Оружейный верстак: мечи, топоры, посохи. Качество и новые рабочие места развиваются отдельно.",17)
+	if not game.workstations.armor:
+		label(body,"Следующая цель — бронный верстак: щиты",22)
+		var reason: String = game.workstation_reason("armor")
+		label(body,reason if reason != "" else "Все условия выполнены: можно установить бронный верстак.",16)
+		button(body,"Установить бронный верстак · 90 золота · 4 ч",func(): act(game.unlock_workstation("armor")),reason != "")
+	else:
+		label(body,"Бронный верстак открыт · Рецепт: щит",22)
 	label(body,"Уровень мастерства %d из 3" % game.level,26)
 	label(body,"Более точный инструмент и хорошая печь открывают следующее качество. На верстаке можно выбрать Q1–Q3; высокое качество требует больше материалов.",19)
 	button(body,"Улучшить мастерскую · %d золота · 6 ч" % (game.level*80),func(): act(game.upgrade()),not game.can_act() or game.level>=3 or game.gold < game.level*80)
@@ -393,6 +443,10 @@ func _draw() -> void:
 	draw_texture_rect(textures[background],Rect2(0,0,1280,720),false)
 	if scene == "map": draw_map()
 	if scene == "workshop":
+		if game.workstations.armor:
+			plaque(Rect2(35,270,190,145),Color("423a2b"))
+			Art.paint(self,Rect2(65,280,130,96),3)
+			caption("Бронный верстак",Vector2(49,399),16,GOLD)
 		draw_circle(Vector2(660,354),72,Color(1,0.45,0.1,0.025+sin(animation_time*4)*0.008))
 		for index in 15:
 			var x: float = 40 + fmod(index*71 + sin(animation_time*0.2+index)*20,420)

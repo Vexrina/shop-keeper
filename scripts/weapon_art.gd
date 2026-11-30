@@ -37,6 +37,9 @@ static func fitted(rect: Rect2, source: Rect2) -> Rect2:
 	return Rect2(rect.get_center()-dimensions/2,dimensions)
 
 static func paint(canvas: CanvasItem, rect: Rect2, kind: int = 0, parts: Array = [true,true,true], polished: bool = true, warmth: float = 0.0, component_preview: bool = false) -> void:
+	if kind == 3:
+		paint_shield(canvas,rect,parts,polished,warmth,component_preview)
+		return
 	var data: Dictionary = sprite(clampi(kind,0,2))
 	var source: Rect2 = data.bounds
 	var destination: Rect2 = fitted(rect,source)
@@ -62,3 +65,22 @@ static func paint(canvas: CanvasItem, rect: Rect2, kind: int = 0, parts: Array =
 		var crop := Rect2(source.position+Vector2(source.size.x*start,0),Vector2(source.size.x*width,source.size.y))
 		var target := Rect2(destination.position+Vector2(destination.size.x*start,0),Vector2(destination.size.x*width,destination.size.y))
 		canvas.draw_texture_rect_region(data.texture,target,crop,color)
+
+static func paint_shield(canvas: CanvasItem, rect: Rect2, parts: Array, polished: bool, warmth: float, component_preview: bool) -> void:
+	var target: Rect2 = fitted(rect,Rect2(0,0,150,180))
+	var center: Vector2 = target.get_center()
+	var scale: float = target.size.y / 180.0
+	var polygon := PackedVector2Array()
+	for point in [Vector2(-65,-75),Vector2(65,-75),Vector2(60,15),Vector2(35,55),Vector2(0,85),Vector2(-35,55),Vector2(-60,15)]: polygon.append(center+point*scale)
+	if not component_preview: canvas.draw_colored_polygon(polygon,Color(0.9,0.8,0.6,0.16))
+	if parts[0]:
+		canvas.draw_colored_polygon(polygon,Color("705137").lerp(Color("a47b45"),warmth))
+		for offset in [-35,0,35]: canvas.draw_line(center+Vector2(offset,-65)*scale,center+Vector2(offset,40)*scale,Color("382d24"),maxf(1,2*scale),true)
+	var metal := Color("c5c7b8") if polished else Color("777c73")
+	if parts[1]:
+		var outline := polygon.duplicate()
+		outline.append(polygon[0])
+		canvas.draw_polyline(outline,metal,maxf(2,7*scale),true)
+	if parts[2]:
+		canvas.draw_circle(center,23*scale,Color("414b47"))
+		canvas.draw_circle(center-Vector2(2,3)*scale,18*scale,metal)
