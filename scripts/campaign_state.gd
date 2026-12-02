@@ -2,6 +2,7 @@ extends RefCounted
 ## Hourly campaign simulation, independent from the interface.
 
 const Characters = preload("res://scripts/character_catalog.gd")
+const Equipment = preload("res://scripts/equipment_catalog.gd")
 const DepartureRules = preload("res://scripts/departure_rules.gd")
 const WORKSHOP_KEYS = ["workstations", "learned_recipes", "manual_draft"]
 const SOCIAL_KEYS = ["characters", "visitor", "visitor_cursor", "craft_reputation", "trade_reputation", "sale_history", "craft_history", "orders_completed", "last_customer_reaction"]
@@ -49,6 +50,7 @@ var last_customer_reaction: String = ""
 var workstations: Dictionary = {"weapon": true, "armor": false}
 var learned_recipes: Array = ["sword", "axe", "staff"]
 var manual_draft: Dictionary = {}
+var spatial_state: Dictionary = {} # Optional first-person presentation pose; old saves default safely.
 var hours: int = 8
 var gold: int = 120
 var iron: int = 12
@@ -96,6 +98,7 @@ func _init() -> void:
 	for data in ZONES:
 		zones.append({"control": "friendly", "delay": 0, "fall_at": data.fall})
 	initialize_characters()
+	initialize_group_equipment()
 	new_orders()
 	refresh_customer()
 	record("Открыта лавка в Арброде. Выполняйте заказы: репутация 4 откроет гильдию наёмников.")
@@ -125,26 +128,47 @@ func initialize_characters() -> void:
 	characters = Characters.create()
 	for i in heroes.size(): heroes[i].character_id = Characters.HERO_IDS[i]
 	for i in groups.size(): groups[i].member_ids = Characters.GROUP_IDS[i].duplicate()
+	for group in groups:
+		for i in group.member_ids.size(): characters[str(group.member_ids[i])].alive = i < int(group.members)
 	sync_character_lives()
 
 func sync_character_lives() -> void:
 	for hero in heroes:
 		characters[str(hero.character_id)].alive = bool(hero.alive)
 	for group in groups:
-		for i in group.member_ids.size():
-			characters[str(group.member_ids[i])].alive = i < int(group.members)
+		group.members = group.member_ids.filter(func(id): return character(str(id)).alive).size()
+
+func initialize_group_equipment() -> void:
+	# Private starting kit replaces the old group's abstract equipment power.
+	# Negative IDs are reserved for these six permanent, non-player instances.
+	for group_index in groups.size():
+		for i in groups[group_index].member_ids.size():
+			var id: String = str(groups[group_index].member_ids[i])
+			var person: Dictionary = character(id)
+			if not person.alive: continue
+			var kind: int = ([1,0,2] if group_index == 0 else [0,1,2])[i]
+			var reinforced: bool = group_index == 1 and i < 2
+			var recipe: Dictionary = RECIPES[kind]
+			var item: Dictionary = {"id":-100-group_index*3-i,"kind":kind,"quality":0,"power":int(recipe.power)+(2 if reinforced else 0),"price":int(recipe.price)+(10 if reinforced else 0),"owner":-2,"owner_id":id,"trait":"","trait_bonus":0,"kills":0,"processing":"reinforced" if reinforced else "standard"}
+			Equipment.normalize(item,RECIPES)
+			if person.personal_inventory.is_empty(): person.personal_inventory.append(item)
+			if int(person.equipment.weapon) == -1:
+				for purchase in person.personal_inventory:
+					if str(purchase.slot) == "weapon": person.equipment.weapon = int(purchase.id)
 
 func character(id: String) -> Dictionary:
 	return characters.get(id, {})
 
 func character_available(id: String) -> bool:
 	if character(id).is_empty() or not bool(character(id).alive): return false
+	for hero in heroes:
+		if str(hero.character_id) == id and hero.hired: return false
+	return not character_on_expedition(id)
+
+func character_on_expedition(id: String) -> bool:
 	for expedition in expeditions:
-		if int(expedition.group) == -1:
-			for hero in heroes:
-				if hero.hired and str(hero.character_id) == id: return false
-		elif id in groups[int(expedition.group)].member_ids: return false
-	return true
+		if id in expedition_roster(expedition): return true
+	return false
 
 func recipe_available(kind: int) -> bool:
 	return kind >= 0 and kind < RECIPES.size() and bool(workstations.get(RECIPES[kind].bench_id,false)) and RECIPES[kind].id in learned_recipes
@@ -229,13 +253,20 @@ func repair_orders() -> void:
 func item_by_id(id: int) -> Dictionary:
 	for item in items:
 		if int(item.id) == id: return item
+	for group in groups:
+		for person_id in group.member_ids:
+			for item in character(str(person_id)).get("personal_inventory",[]):
+				if int(item.id) == id: return item
 	return {}
 
 func available_items() -> Array:
-	return items.filter(func(item): return int(item.owner) == -1)
+	return items.filter(func(item): return int(item.owner) == -1 and str(item.get("owner_id","")) == "")
 
 func item_name(item: Dictionary) -> String:
-	return "%s%s · Q%d" % [RECIPES[int(item.kind)].name, " «%s»" % item.trait if item.trait != "" else "", int(item.quality) + 1]
+	return "%s%s · Q%d%s" % [RECIPES[int(item.kind)].name, " «%s»" % item.trait if item.trait != "" else "", int(item.quality) + 1, " · усиленный" if item.get("processing","standard") == "reinforced" else ""]
+
+func item_material(item: Dictionary) -> String:
+	return str(Equipment.MATERIALS.get(str(item.get("material_id","iron")), "Железо"))
 
 func begin_work(kind: String, duration: int, data: Dictionary = {}) -> String:
 	work = {"kind": kind, "remaining": duration, "total": duration, "data": data}
@@ -267,6 +298,7 @@ func finish_work(kind: String, data: Dictionary) -> void:
 			if item.processing == "reinforced":
 				item.power = int(item.power) + 2
 				item.price = int(item.price) + 10
+			Equipment.normalize(item, RECIPES)
 			next_id += 1
 			var craft_key: String = "%d:%d" % [int(data.kind), quality]
 			if not craft_history.has(craft_key):
@@ -277,6 +309,7 @@ func finish_work(kind: String, data: Dictionary) -> void:
 			set(str(data.resource), int(get(str(data.resource))) + int(data.amount))
 			record("Доставлено %d ед. %s." % [data.amount, GOODS[str(data.resource)].name])
 		"sell":
+			complete_sale_equipment(data)
 			gold += int(data.price)
 			reputation += int(data.rep)
 			var id: String = str(data.get("character_id", ""))
@@ -308,6 +341,16 @@ func finish_work(kind: String, data: Dictionary) -> void:
 			record("Открыт собственный отряд. Нанимайте героев по одному; стали доступны личные поручения.")
 		"recruit":
 			heroes[int(data.hero)].hired = true
+			var id: String = str(heroes[int(data.hero)].character_id)
+			# Bring the resident's own worn purchases into the player roster once.
+			for item in equipment_items(id):
+				if character(id).personal_inventory.has(item):
+					character(id).personal_inventory.erase(item)
+					items.append(item)
+				item.owner = int(data.hero)
+			sync_legacy_equipment(id)
+			if not orders.is_empty() and str(orders[0].character_id) == str(heroes[int(data.hero)].character_id): new_orders()
+			current_customer()
 			record("%s принят в постоянный отряд." % heroes[int(data.hero)].name)
 		"war":
 			phase = 2
@@ -363,7 +406,7 @@ func buy(resource: String) -> String:
 func sell(id: int, as_order: bool = false) -> String:
 	if not can_act(): return blocked_reason()
 	var item: Dictionary = item_by_id(id)
-	if item.is_empty() or int(item.owner) != -1: return "Предмет недоступен."
+	if item.is_empty() or int(item.owner) != -1 or str(item.get("owner_id","")) != "": return "Предмет недоступен: надетое снаряжение нельзя продать."
 	var customer: Dictionary = current_customer()
 	if customer.is_empty(): return "Сейчас нет доступного покупателя."
 	var character_id: String = str(customer.character_id)
@@ -376,6 +419,7 @@ func sell(id: int, as_order: bool = false) -> String:
 	var matching: bool = as_order or int(item.kind) == int(customer.kind)
 	var rep: int = 2 if as_order else (1 if matching and not sale_history.has(sale_key) else 0)
 	var data: Dictionary = {"name": item_name(item), "price": price, "rep": rep, "character_id": character_id, "relationship": 2 if as_order else (1 if matching else 0), "trade_rep": 1 if as_order or not sale_history.has(sale_key) else 0, "sale_key": sale_key, "as_order": as_order}
+	data.item = item.duplicate(true)
 	if as_order: orders.clear()
 	items.erase(item)
 	return begin_work("sell", 1, data)
@@ -398,15 +442,35 @@ func unlock_party() -> String:
 	gold -= 60
 	return begin_work("party", 2)
 
-func recruit(index: int) -> String:
+func recruit_cost(index: int) -> int:
+	return maxi(1, int(heroes[index].cost) - mini(10, int(character(str(heroes[index].character_id)).relationship)))
+
+func recruit_reason(index: int) -> String:
 	if not can_act(): return blocked_reason()
-	if index < 0 or index >= heroes.size() or not party_unlocked: return "Найм недоступен."
+	if index < 0 or index >= heroes.size() or not party_unlocked: return "Найм недоступен: откройте свой отряд."
 	var hero: Dictionary = heroes[index]
-	if hero.hired or not hero.alive or gold < int(hero.cost): return "Герой недоступен или не хватает золота."
+	if hero.hired: return "Уже в вашем отряде."
+	if not hero.alive: return "Персонаж погиб."
+	if character_on_expedition(str(hero.character_id)) or not own_expedition().is_empty(): return "Дождитесь возвращения своего отряда."
 	if alive_party().size() >= 3: return "В постоянном отряде три места."
-	if not own_expedition().is_empty(): return "Дождитесь возвращения своего отряда."
-	gold -= int(hero.cost)
+	if gold < recruit_cost(index): return "Не хватает золота: нужно %d." % recruit_cost(index)
+	return ""
+
+func recruit(index: int) -> String:
+	var reason: String = recruit_reason(index)
+	if reason != "": return reason
+	gold -= recruit_cost(index)
 	return begin_work("recruit", 2, {"hero": index})
+
+func dismiss(index: int) -> String:
+	if not can_act(): return blocked_reason()
+	if index < 0 or index >= heroes.size() or not heroes[index].hired or not heroes[index].alive: return "Герой недоступен."
+	if not own_expedition().is_empty(): return "Дождитесь возвращения своего отряда."
+	var id: String = str(heroes[index].character_id)
+	for slot in Equipment.SLOTS:
+		unequip_character(id, str(slot))
+	heroes[index].hired = false
+	return record("%s покинул отряд; снаряжение возвращено на склад." % heroes[index].name)
 
 func alive_party() -> Array:
 	var result: Array = []
@@ -414,25 +478,134 @@ func alive_party() -> Array:
 		if heroes[i].hired and heroes[i].alive: result.append(i)
 	return result
 
+func equipment_items(id: String) -> Array:
+	var result: Array = []
+	if character(id).is_empty(): return result
+	for slot in Equipment.SLOTS:
+		var item: Dictionary = item_by_id(int(character(id).equipment.get(slot,-1)))
+		if item.is_empty():
+			for purchase in character(id).get("personal_inventory",[]):
+				if int(purchase.id) == int(character(id).equipment.get(slot,-1)): item = purchase
+		if not item.is_empty(): result.append(item)
+	return result
+
+func hero_index(id: String) -> int:
+	for i in heroes.size():
+		if str(heroes[i].character_id) == id: return i
+	return -1
+
+func equipment_reason(id: String, item_id: int) -> String:
+	if not can_act(): return blocked_reason()
+	var index: int = hero_index(id)
+	if index < 0 or not heroes[index].hired or not heroes[index].alive: return "Управлять можно только снаряжением живого бойца своего отряда."
+	if character_on_expedition(id): return "Снаряжение осталось с героем в походе."
+	var item: Dictionary = item_by_id(item_id)
+	if item.is_empty() or str(item.get("owner_id","")) != "" or int(item.owner) != -1: return "Предмет уже принадлежит другому владельцу или недоступен."
+	if str(item.type_id) not in Equipment.CLASSES[str(character(id).class_id)].types: return "Этот тип снаряжения не подходит классу."
+	return ""
+
+func equip_character(id: String, item_id: int) -> String:
+	var reason: String = equipment_reason(id,item_id)
+	if reason != "": return reason
+	var item: Dictionary = item_by_id(item_id)
+	var slot: String = str(item.slot)
+	release_slot(id,slot)
+	character(id).equipment[slot] = item_id
+	item.owner_id = id
+	item.owner = hero_index(id)
+	sync_legacy_equipment(id)
+	return record("%s: %s надет в слот %s." % [character(id).name,item_name(item),slot])
+
+func release_slot(id: String, slot: String) -> void:
+	var item: Dictionary = item_by_id(int(character(id).equipment.get(slot,-1)))
+	if not item.is_empty():
+		item.owner_id = ""
+		item.owner = -1
+	character(id).equipment[slot] = -1
+	sync_legacy_equipment(id)
+
+func sync_legacy_equipment(id: String) -> void:
+	var index: int = hero_index(id)
+	if index >= 0: heroes[index].item = int(character(id).equipment.weapon)
+
+func unequip_character(id: String, slot: String) -> String:
+	if not can_act(): return blocked_reason()
+	var index: int = hero_index(id)
+	if index < 0 or not heroes[index].hired or not heroes[index].alive: return "Герой недоступен."
+	if character_on_expedition(id): return "Снаряжение осталось с героями в походе."
+	if slot not in Equipment.SLOTS: return "Неизвестный слот."
+	release_slot(id,slot)
+	return record("%s: слот освобождён, предмет возвращён на склад." % character(id).name)
+
 func equip(index: int, id: int) -> String:
-	if phase == 4: return "Кампания завершена."
-	if index < 0 or index >= heroes.size() or not heroes[index].hired or not heroes[index].alive: return "Герой недоступен."
-	if not own_expedition().is_empty(): return "Снаряжение осталось с героями в походе."
-	var item: Dictionary = item_by_id(id)
-	if id != -1 and (item.is_empty() or int(item.owner) != -1): return "Предмет недоступен."
-	var old: Dictionary = item_by_id(int(heroes[index].item))
-	if not old.is_empty(): old.owner = -1
-	heroes[index].item = id
-	if not item.is_empty(): item.owner = index
-	return record("Снаряжение героя %s обновлено." % heroes[index].name)
+	if index < 0 or index >= heroes.size(): return "Герой недоступен."
+	if id == -1: return unequip_character(str(heroes[index].character_id),"weapon")
+	return equip_character(str(heroes[index].character_id),id)
+
+func character_status(id: String) -> String:
+	if character(id).is_empty(): return "Неизвестный персонаж"
+	if not character(id).alive: return "Погиб"
+	if character_on_expedition(id): return "В походе"
+	var index: int = hero_index(id)
+	if index >= 0 and heroes[index].hired: return "В своём отряде"
+	for group in groups:
+		if id in group.member_ids: return "Готовая группа: " + str(group.name)
+	return "Доступен"
+
+func class_description(id: String) -> String:
+	var definition: Dictionary = Equipment.CLASSES[str(character(id).class_id)]
+	return "%s · %s" % [definition.name,definition.effect]
+
+func character_power(id: String) -> int:
+	if character(id).is_empty() or not character(id).alive: return 0
+	var index: int = hero_index(id)
+	var total: int = int(heroes[index].power) if index >= 0 else int(Equipment.BASE_POWER[id])
+	for item in equipment_items(id): total += int(item.power)
+	return total
 
 func party_power() -> int:
 	var total: int = 0
-	for index in alive_party():
-		total += int(heroes[index].power)
-		var item: Dictionary = item_by_id(int(heroes[index].item))
-		if not item.is_empty(): total += int(item.power)
+	for index in alive_party(): total += character_power(str(heroes[index].character_id))
 	return total
+
+func group_power(index: int) -> int:
+	var total: int = 0
+	for id in groups[index].member_ids: total += character_power(str(id))
+	return total
+
+func expedition_roster(expedition: Dictionary) -> Array:
+	if expedition.has("roster_ids"): return expedition.roster_ids
+	if int(expedition.group) >= 0: return groups[int(expedition.group)].member_ids
+	return alive_party().map(func(index): return str(heroes[index].character_id))
+
+func class_count(expedition: Dictionary, class_id: String) -> int:
+	var count: int = 0
+	for id in expedition_roster(expedition):
+		if character(str(id)).alive and str(character(str(id)).class_id) == class_id: count += 1
+	return count
+
+func group_traits(index: int) -> String:
+	var roster: Array = groups[index].member_ids if index >= 0 else alive_party().map(func(i): return str(heroes[i].character_id))
+	var descriptions: Array = []
+	for id in roster:
+		if character(str(id)).alive: descriptions.append(class_description(str(id)))
+	return "\n".join(descriptions)
+
+func complete_sale_equipment(data: Dictionary) -> void:
+	if not data.has("item"): return # Old interrupted sales had already transferred the item.
+	var id: String = str(data.character_id)
+	var person: Dictionary = character(id)
+	if person.is_empty(): return
+	var item: Dictionary = data.item
+	Equipment.normalize(item,RECIPES)
+	item.owner_id = id
+	item.owner = -2 # Non-player property, never stock.
+	if str(item.type_id) not in Equipment.CLASSES[str(person.class_id)].types:
+		person.personal_inventory.append(item)
+		return
+	person.personal_inventory.append(item)
+	var slot: String = str(item.slot)
+	person.equipment[slot] = int(item.id)
 
 func own_expedition() -> Dictionary:
 	for expedition in expeditions:
@@ -450,7 +623,9 @@ func capacity_used(expedition: Dictionary) -> int:
 	return total
 
 func expedition_power(expedition: Dictionary) -> int:
-	var power: int = party_power() if int(expedition.group) == -1 else int(int(groups[int(expedition.group)].power) * int(groups[int(expedition.group)].members) / 3)
+	var power: int = 0
+	for id in expedition_roster(expedition): power += character_power(str(id))
+	power += class_count(expedition,"guard") * 2
 	return maxi(1, power - int(expedition.hunger) * 3 - int(expedition.thirst) * 4)
 
 func control_level(expedition: Dictionary) -> int:
@@ -468,6 +643,7 @@ func depart(zone_index: int, group_index: int = -1, rations: int = 8, drinks: in
 	water -= drinks
 	medicine -= meds
 	var expedition: Dictionary = {"id": next_expedition, "group": group_index, "zone": zone_index, "purpose": purpose, "food": rations, "water": drinks, "medicine": meds, "iron": 0, "wood": 0, "salts": 0, "gold": 0, "capacity": 32, "elapsed": 0, "hunger": 0, "thirst": 0, "step": 0, "next_event": 3, "returning": false, "return_left": 0, "event": {}, "success": false, "finished": false}
+	expedition.roster_ids = (alive_party().map(func(index): return str(heroes[index].character_id)) if group_index == -1 else groups[group_index].member_ids.filter(func(id): return character(str(id)).alive)).duplicate()
 	expeditions.append(expedition)
 	next_expedition += 1
 	record("%s отправляется: %s. Припасы и добыча делят 32 места." % [expedition_name(expedition), ZONES[zone_index].name])
@@ -603,7 +779,8 @@ func resolve_event(id: int, choice: String, autonomous: bool = false) -> String:
 		"cart":
 			if choice == "salvage":
 				add_cargo(expedition, "iron", 3)
-				add_cargo(expedition, "wood", 2)
+				add_cargo(expedition, "wood", 2 + class_count(expedition,"scout"))
+				if class_count(expedition,"scout") > 0: record("Следопыт нашёл дополнительное дерево в повозке.")
 			elif choice == "help":
 				if int(expedition.food) < 1: return "Для помощи нужна 1 еда."
 				expedition.food = int(expedition.food) - 1
@@ -623,7 +800,8 @@ func resolve_event(id: int, choice: String, autonomous: bool = false) -> String:
 			if choice == "gift":
 				if int(expedition.food) < 1 or capacity_used(expedition) > 31: return "Нужна 1 еда и место для дара."
 				expedition.food = int(expedition.food) - 1
-				add_cargo(expedition, "medicine", 2)
+				add_cargo(expedition, "medicine", 2 + class_count(expedition,"healer"))
+				if class_count(expedition,"healer") > 0: record("Лекарь распознал дополнительные целебные травы.")
 			elif choice != "pass": return "Выберите действие."
 	if expedition.finished:
 		expeditions.erase(expedition)
@@ -648,22 +826,22 @@ func award_weapons(expedition: Dictionary) -> void:
 			item.price = int(item.price) + 15
 
 func kill_member(expedition: Dictionary, cause: String) -> void:
-	if int(expedition.group) == -1:
-		var living: Array = alive_party()
-		if not living.is_empty():
-			var index: int = int(living.back())
+	var living: Array = expedition_roster(expedition).filter(func(id): return character(str(id)).alive)
+	if not living.is_empty():
+		var id: String = str(living.back())
+		character(id).alive = false
+		for item in equipment_items(id): items.erase(item)
+		character(id).equipment = {"weapon":-1,"offhand":-1}
+		character(id).personal_inventory = []
+		var index: int = hero_index(id)
+		if index >= 0:
 			heroes[index].alive = false
-			var item: Dictionary = item_by_id(int(heroes[index].item))
-			if not item.is_empty(): items.erase(item)
 			heroes[index].item = -1
-			record("%s погиб от %s. Его снаряжение утрачено навсегда." % [heroes[index].name, cause])
-		expedition.finished = alive_party().is_empty()
-	else:
-		var group: Dictionary = groups[int(expedition.group)]
-		group.members = maxi(0, int(group.members) - 1)
-		record("%s: боец погиб от %s. Постоянно снижена сила группы." % [group.name, cause])
-		expedition.finished = int(group.members) == 0
-
+		else:
+			var group: Dictionary = groups[int(expedition.group)]
+			group.members = maxi(0,int(group.members)-1)
+		record("%s погиб от %s. Его снаряжение утрачено навсегда." % [character(id).name,cause])
+	expedition.finished = living.size() <= 1
 	sync_character_lives()
 	repair_orders()
 
@@ -727,7 +905,7 @@ func discard(id: int, resource: String, amount: int = 1) -> String:
 
 func treat(id: int) -> String:
 	var item: Dictionary = item_by_id(id)
-	if phase == 4 or item.is_empty() or int(item.owner) != -1 or salts < 1 or item.get("treated", false): return "Нужны свободное оружие и 1 соль перевала; обработка однократная."
+	if phase == 4 or item.is_empty() or int(item.owner) != -1 or str(item.get("owner_id","")) != "" or salts < 1 or item.get("treated", false): return "Нужны свободное оружие и 1 соль перевала; обработка однократная."
 	if not can_act(): return blocked_reason()
 	salts -= 1
 	item.treated = true
@@ -857,13 +1035,58 @@ func escape(chosen_route: String) -> String:
 	return "Кампания завершена. Итоги исхода сохранены в летописи."
 
 func export_data() -> Dictionary:
-	var data: Dictionary = {"version": 4}
+	var data: Dictionary = {"version": 5}
+	data.spatial_state = spatial_state
 	for key in SAVE_KEYS + SOCIAL_KEYS + WORKSHOP_KEYS: data[key] = get(key)
 	return data.duplicate(true)
 
+func upgrade_equipment_data(version: int) -> void:
+	if version < 5:
+		for group in groups:
+			for i in group.member_ids.size(): character(str(group.member_ids[i])).alive = i < int(group.members)
+	for id in characters:
+		var person: Dictionary = characters[id]
+		if not person.has("class_id"): person.class_id = Equipment.CLASS_IDS[id]
+		if version < 5 or not person.has("equipment"): person.equipment = {"weapon":-1,"offhand":-1}
+		if not person.has("personal_inventory"): person.personal_inventory = []
+	for item in items:
+		Equipment.normalize(item,RECIPES)
+		if version < 5:
+			item.owner_id = ""
+			var index: int = int(item.owner)
+			if index >= 0 and index < heroes.size():
+				item.owner_id = str(heroes[index].character_id)
+				character(str(item.owner_id)).equipment[str(item.slot)] = int(item.id)
+	# Some v2 saves only recorded the hero's item, rather than a consistent owner.
+	if version < 5:
+		for i in heroes.size():
+			var item: Dictionary = item_by_id(int(heroes[i].item))
+			if not item.is_empty() and heroes[i].alive:
+				item.owner_id = str(heroes[i].character_id)
+				item.owner = i
+				character(str(item.owner_id)).equipment[str(item.slot)] = int(item.id)
+	for hero in heroes: sync_legacy_equipment(str(hero.character_id))
+	sync_character_lives()
+	if version < 5: initialize_group_equipment()
+	for expedition in expeditions:
+		if version < 5 or not expedition.has("roster_ids"):
+			expedition.roster_ids = expedition_roster(expedition).filter(func(id): return character(str(id)).alive).duplicate()
+	if work.get("kind", "") == "sell" and work.data.has("item"):
+		Equipment.normalize(work.data.item,RECIPES)
+
 func import_data(data: Dictionary) -> bool:
 	data = data.duplicate(true)
-	if int(data.get("version", 0)) not in [2, 3, 4]: return false
+	if data.has("spatial_state") and not data.spatial_state is Dictionary: return false
+	var view: Dictionary = data.get("spatial_state",{})
+	if not view.get("poses",{}) is Dictionary: return false
+	for place in view.get("poses",{}):
+		var pose = view.poses[place]
+		if not pose is Dictionary or not pose.get("position",[]) is Array or pose.get("position",[]).size() != 3: return false
+		for coordinate in pose.position:
+			if not (coordinate is float or coordinate is int) or not is_finite(float(coordinate)): return false
+		for angle in [pose.get("yaw",0),pose.get("pitch",0)]:
+			if not (angle is float or angle is int) or not is_finite(float(angle)): return false
+	if int(data.get("version", 0)) not in [2, 3, 4, 5]: return false
 	if int(data.version) >= 4:
 		for key in WORKSHOP_KEYS:
 			if not data.has(key) or typeof(data[key]) != typeof(get(key)): return false
@@ -894,13 +1117,71 @@ func import_data(data: Dictionary) -> bool:
 	if int(data.phase) < 0 or int(data.phase) > 4 or int(data.hours) < 0: return false
 	for hero in data.heroes:
 		if not hero is Dictionary or not hero.has_all(["name", "role", "power", "cost", "hired", "alive", "item"]): return false
+	var seen_items: Dictionary = {}
+	for item in data.items:
+		if not item is Dictionary or not item.has_all(["id","kind","quality","power","price","owner","trait","trait_bonus","kills"]): return false
+		if int(item.kind) < 0 or int(item.kind) >= RECIPES.size() or seen_items.has(int(item.id)): return false
+		seen_items[int(item.id)] = true
+		if item.has("type_id") and not Equipment.TYPES.has(str(item.type_id)): return false
+	if int(data.version) >= 5:
+		var claimed: Dictionary = {}
+		var all_items: Array = data.items.duplicate()
+		for id in data.characters:
+			if not data.characters[id].get("personal_inventory",[]) is Array: return false
+			for item in data.characters[id].get("personal_inventory",[]):
+				if not item is Dictionary or not item.has_all(["id","kind","owner_id","slot","type_id","material_id","visual_variant","quality","power","price","trait","trait_bonus","kills","owner"]): return false
+				if int(item.kind) < 0 or int(item.kind) >= RECIPES.size() or seen_items.has(int(item.id)): return false
+				if str(item.owner_id) != str(id) or int(item.owner) != -2: return false
+				seen_items[int(item.id)] = true
+				all_items.append(item)
+		for item in all_items:
+			if not item.has_all(["type_id","material_id","visual_variant","owner_id","slot"]): return false
+			if str(item.type_id) != str(RECIPES[int(item.kind)].id): return false
+			if not Equipment.MATERIALS.has(str(item.material_id)) or not Equipment.VARIANTS.has(str(item.visual_variant)): return false
+			if str(item.slot) != str(Equipment.TYPES[str(item.type_id)].slot): return false
+			if int(item.id) >= int(data.next_id): return false
+		for id in data.characters:
+			var person: Dictionary = data.characters[id]
+			if not person.has_all(["class_id","equipment","personal_inventory"]) or not Equipment.CLASSES.has(str(person.class_id)): return false
+			if not person.equipment is Dictionary or not person.equipment.has_all(Equipment.SLOTS): return false
+			for slot in Equipment.SLOTS:
+				var item_id: int = int(person.equipment[slot])
+				if item_id == -1: continue
+				if claimed.has(item_id) or not seen_items.has(item_id): return false
+				claimed[item_id] = true
+				var matched: bool = false
+				for item in all_items:
+					if int(item.id) == item_id:
+						matched = str(item.get("owner_id","")) == str(id) and str(item.get("slot","")) == str(slot)
+				if not matched: return false
+		for item in data.items:
+			if not item.has_all(["type_id","material_id","visual_variant","owner_id","slot"]): return false
+			if str(item.owner_id) != "" and not claimed.has(int(item.id)): return false
+			if str(item.owner_id) == "" and int(item.owner) != -1: return false
 	for group in data.groups:
 		if not group is Dictionary or not group.has_all(["name", "build", "power", "fee", "rep", "trust", "members"]): return false
 	for zone in data.zones:
 		if not zone is Dictionary or not zone.has_all(["control", "delay", "fall_at"]): return false
+	var expedition_people: Dictionary = {}
+	var expedition_groups: Dictionary = {}
 	for expedition in data.expeditions:
 		if not expedition is Dictionary or not expedition.has_all(["id", "group", "zone", "purpose", "food", "water", "medicine", "iron", "wood", "salts", "gold", "capacity", "elapsed", "hunger", "thirst", "step", "next_event", "returning", "return_left", "event", "success", "finished"]): return false
 		if int(expedition.zone) < 0 or int(expedition.zone) >= ZONES.size() or int(expedition.group) < -1 or int(expedition.group) >= GROUPS.size(): return false
+		if int(data.version) >= 5:
+			if not expedition.get("roster_ids") is Array: return false
+			if expedition_groups.has(int(expedition.group)): return false
+			expedition_groups[int(expedition.group)] = true
+			var roster_seen: Dictionary = {}
+			var allowed: Array = Characters.GROUP_IDS[int(expedition.group)] if int(expedition.group) >= 0 else []
+			if int(expedition.group) == -1:
+				for i in data.heroes.size():
+					if data.heroes[i].hired: allowed.append(Characters.HERO_IDS[i])
+			for id in expedition.roster_ids:
+				if not data.characters.has(str(id)) or roster_seen.has(str(id)) or expedition_people.has(str(id)) or str(id) not in allowed: return false
+				roster_seen[str(id)] = true
+				expedition_people[str(id)] = true
+			for id in allowed:
+				if bool(data.characters[str(id)].alive) and str(id) not in expedition.roster_ids: return false
 	for key in SAVE_KEYS:
 		if get(key) is int: set(key, int(data[key]))
 		else: set(key, data[key])
@@ -940,8 +1221,10 @@ func import_data(data: Dictionary) -> bool:
 	for item in items:
 		if not item.has("recipe_id"): item.recipe_id = RECIPES[int(item.kind)].id
 		if not item.has("processing"): item.processing = "standard"
+	upgrade_equipment_data(int(data.version))
 	if visitor.is_empty(): refresh_customer()
 	repair_orders()
+	spatial_state = data.get("spatial_state",{}).duplicate(true)
 	return true
 
 func save_game(path: String = SAVE_PATH) -> bool:

@@ -4,7 +4,8 @@ extends Control
 const State = preload("res://scripts/campaign_state.gd")
 const Ledger = preload("res://scripts/ledger.gd")
 const Bench = preload("res://scripts/craft_bench.gd")
-const Art = preload("res://scripts/weapon_art.gd")
+const ModelPreview = preload("res://scripts/model_preview.gd")
+const ShopWorld = preload("res://scripts/walking_world.gd")
 const INK = Color("382b20")
 const CREAM = Color("ecddbd")
 const GOLD = Color("d5b375")
@@ -13,6 +14,7 @@ var scene: String = "workshop"
 var modal: String = ""
 var section: int = 0
 var selected_contract_group: int = -1
+var roster_mode: String = "own"
 var hover: int = -1
 var pointer := Vector2.ZERO
 var drag_item: int = -1
@@ -23,19 +25,25 @@ var message_time: float = 12.0
 var animation_time: float = 0.0
 var bench: Control
 var sound: AudioStreamPlayer
-var textures: Dictionary = {}
+var world_view: SubViewport
 var reveal_hotspots: bool = false
+var input_paused: bool = false
+var return_location: String = "workshop"
+var aim: Dictionary = {}
 
 func _ready() -> void:
 	game.load_game()
 	if game.has_event(): modal = "ledger"; section = 5
 	elif game.phase == 4: modal = "ledger"; section = 0
-	for name in ["workshop","shop","workbench"]:
-		textures[name] = load("res://assets/art/%s.png" % name)
+	world_view = ShopWorld.new()
+	add_child(world_view)
 	sound = AudioStreamPlayer.new()
 	sound.volume_db = -16
 	add_child(sound)
+	restore_spatial_state()
 	setup_theme()
+	get_tree().auto_accept_quit = false
+	get_window().close_requested.connect(save_and_exit)
 	resized.connect(refresh)
 	refresh()
 
@@ -66,31 +74,13 @@ func local_point(position: Vector2) -> Vector2:
 	return position / size * Vector2(1280,720)
 
 func room_hotspots() -> Array:
-	match scene:
-		"workshop":
-			var hotspots: Array = [
-			{"id":"bench","name":"Сборочный верстак","rect":Rect2(40,435,565,200)},
-			{"id":"inventory","name":"Склад и материалы","rect":Rect2(235,175,240,270)},
-			{"id":"upgrade","name":"Печь и наковальня","rect":Rect2(550,240,245,280)},
-			{"id":"party","name":"Снаряжение отряда","rect":Rect2(795,170,240,225)},
-			{"id":"shop","name":"В торговый зал →","rect":Rect2(1100,170,180,460)}]
-			if game.workstations.armor: hotspots.append({"id":"armor_bench","name":"Бронный верстак · щиты","rect":Rect2(35,270,190,145)})
-			return hotspots
-		"shop": return [
-			{"id":"orders","name":"Доска заказов","rect":Rect2(20,120,225,320)},
-			{"id":"inventory","name":"Витрина изделий","rect":Rect2(280,160,390,320)},
-			{"id":"customer","name":"Поговорить с покупателем","rect":Rect2(685,135,345,385)},
-			{"id":"city","name":"Выйти в город","rect":Rect2(1050,120,230,405)},
-			{"id":"workshop","name":"← Вернуться в мастерскую","rect":Rect2(12,455,240,175)}]
-		"map": return [
-			{"id":"zone0","name":"Степной тракт","rect":Rect2(400,230,180,160)},
-			{"id":"zone1","name":"Старая штольня","rect":Rect2(700,340,180,160)},
-			{"id":"zone2","name":"Красный перевал","rect":Rect2(955,175,170,160)},
-			{"id":"party","name":"Собрать отряд","rect":Rect2(140,445,200,120)}]
-	return []
+	return world_view.hotspots(game) if world_view and is_instance_valid(world_view) else []
 
 func navigate_room(destination: String) -> void:
+	if destination == "shop": destination = "workshop" # Legacy UI alias; the sales floor is now physically connected.
+	if destination == "bench" and scene in ["workshop","shop"]: return_location = scene
 	store_manual_draft()
+	input_paused = false
 	if scene == "bench" and bench and is_instance_valid(bench) and bench.stage not in ["assembly","finished"]:
 		message = "Незавершённая работа останется на верстаке."
 	scene = destination
@@ -115,6 +105,7 @@ func navigate(index: int) -> void:
 func act(result: String) -> void:
 	message = result
 	message_time = 10
+	store_spatial_state()
 	if save_enabled and not game.save_game(): message += " Не удалось записать сохранение."
 	if game.has_event():
 		modal = "ledger"
@@ -137,7 +128,7 @@ func trigger(id: String) -> void:
 			refresh()
 		"party": open_ledger(4)
 		"city": open_ledger(3)
-		"map": navigate_room("map")
+		"map": open_ledger(5)
 		"journal": open_ledger(0)
 		"wait": act(game.wait_hours(6))
 		"event": open_ledger(5)
@@ -146,7 +137,7 @@ func trigger(id: String) -> void:
 func refresh() -> void:
 	if not is_inside_tree(): return
 	for child in get_children():
-		if child == sound or child == bench: continue
+		if child == sound or child == bench or child == world_view: continue
 		remove_child(child)
 		child.queue_free()
 	if bench and is_instance_valid(bench): bench.visible = scene == "bench" and modal == ""
@@ -165,7 +156,11 @@ func refresh() -> void:
 		bench.available_recipes = game.available_recipes()
 		bench.visible = scene == "bench" and modal == ""
 		if scene == "bench" and bench.stage == "finished" and game.can_act(): bench.reset_recipe(bench.kind)
+	world_view.show_location(scene,game)
+	management_toolbar()
+	stock_previews()
 	if modal != "": show_modal()
+	sync_walk_input()
 	queue_redraw()
 
 func finish_craft(kind: int, quality: int) -> void:
@@ -183,9 +178,53 @@ func finish_craft(kind: int, quality: int) -> void:
 	game.manual_draft = {}
 	act(game.craft(kind,quality,bench.processing))
 
+func management_toolbar() -> void:
+	if modal != "" or not input_paused or not world_view.is_walking(): return
+	var panel := PanelContainer.new()
+	panel.position = scaled_rect(Rect2(430,250,420,150)).position
+	panel.size = scaled_rect(Rect2(430,250,420,150)).size
+	add_child(panel)
+	var body := VBoxContainer.new()
+	panel.add_child(body)
+	label(body,"Лавка · управление приостановлено",20)
+	button(body,"Продолжить · Esc",func(): input_paused = false; refresh())
+
+func stock_previews() -> void:
+	pass # Inventory is opened at a physical warehouse, not from a remote toolbar.
+
+func sync_walk_input() -> void:
+	if not world_view: return
+	world_view.set_active(modal == "" and not input_paused)
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if world_view.walk_active else Input.MOUSE_MODE_VISIBLE
+
+func interact() -> bool:
+	if modal != "" or input_paused or not world_view.is_walking(): return false
+	var target: Dictionary = world_view.aimed_interaction(game)
+	if target.is_empty(): return false
+	trigger(str(target.id))
+	return true
+
+func store_spatial_state() -> void:
+	if world_view: game.spatial_state = world_view.export_pose_state(scene,return_location)
+
+func save_and_exit() -> void:
+	store_spatial_state()
+	if bench and is_instance_valid(bench): game.manual_draft = bench.export_draft()
+	if save_enabled: game.save_game()
+	get_tree().quit()
+
+func restore_spatial_state() -> void:
+	if game.spatial_state.is_empty(): return
+	world_view.restore_pose_state(game.spatial_state)
+	scene = str(game.spatial_state.get("room","workshop"))
+	if scene not in ["workshop","bench"]: scene = "workshop"
+	return_location = "workshop"
+
 func store_manual_draft() -> void:
 	if not bench or not is_instance_valid(bench): return
 	game.manual_draft = bench.export_draft()
+	store_spatial_state()
 	if save_enabled: game.save_game()
 
 func label(parent: Node, value: String, font_size: int = 18, color: Color = INK) -> Label:
@@ -213,7 +252,7 @@ func show_modal() -> void:
 	shade.color = Color(0.055,0.04,0.025,0.68)
 	add_child(shade)
 	var panel := PanelContainer.new()
-	var rect: Rect2 = scaled_rect(Rect2(150,65,980,570) if modal != "customer" else Rect2(230,210,820,425))
+	var rect: Rect2 = scaled_rect(Rect2(150,65,980,570))
 	panel.position = rect.position
 	panel.size = rect.size
 	var paper := StyleBoxFlat.new()
@@ -255,15 +294,19 @@ func show_modal() -> void:
 			book.save_enabled = false
 			book.game = game
 			book.page = section
+			book.roster_mode = roster_mode
 			book.selected_group = selected_contract_group + 1
 			book.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			book.action_taken.connect(act)
 			book.section_requested.connect(navigate)
+			book.roster_mode_requested.connect(func(mode: String): roster_mode = mode; refresh())
 			book.contract_requested.connect(func(group_index: int):
 				selected_contract_group = group_index
 				open_ledger(5))
 			book.restart_requested.connect(func():
 				game = State.new()
+				world_view.room_positions.clear()
+				world_view.location = ""
 				if bench and is_instance_valid(bench):
 					remove_child(bench)
 					bench.queue_free()
@@ -295,8 +338,8 @@ func inventory_panel(body: Node) -> void:
 		var tile := VBoxContainer.new()
 		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(tile)
-		var art := Art.new()
-		art.kind = int(item.kind)
+		var art := ModelPreview.new()
+		art.item = item
 		art.custom_minimum_size = Vector2(180,70)
 		tile.add_child(art)
 		button(tile,game.item_name(item),func(): selected_item = int(item.id); modal = "inspect"; refresh())
@@ -309,12 +352,12 @@ func order_panel(body: Node) -> void:
 	var order: Dictionary = game.orders[0]
 	label(body,order.name,23)
 	label(body,"Требуется: %s" % State.RECIPES[int(order.kind)].name,25)
-	var art := Art.new()
-	art.kind = int(order.kind)
+	var art := ModelPreview.new()
+	art.item = {"kind":int(order.kind),"type_id":State.RECIPES[int(order.kind)].id,"visual_variant":"standard"}
 	art.custom_minimum_size = Vector2(0,135)
 	body.add_child(art)
 	label(body,"Награда от %d золота · +2 репутации · Срок: ещё %d ч." % [order.reward, maxi(0,int(order.due)-game.hours)],17)
-	button(body,"К верстаку",func(): navigate_room("bench"))
+	button(body,"Вернуться в лавку",func(): modal = ""; refresh())
 	for item in game.available_items().slice(0,3):
 		if int(item.kind) == int(order.kind): button(body,"Передать %s · 1 ч" % game.item_name(item),func(): sell_item(int(item.id),true),not game.can_act())
 
@@ -324,10 +367,15 @@ func customer_panel(body: Node) -> void:
 		label(body,"Сейчас у прилавка никого нет. Доступные жители вернутся после отдыха.",20)
 		return
 	label(body,"%s · Отношения %d" % [customer.name,customer.relationship],23)
+	var portrait := ModelPreview.new()
+	portrait.person = customer
+	portrait.equipment = game.equipment_items(str(customer.id))
+	portrait.custom_minimum_size = Vector2(220,280)
+	body.add_child(portrait)
 	label(body,", ".join(customer.occupations),16)
 	label(body,game.customer_request_text(),18)
 	if game.last_customer_reaction != "": label(body,game.last_customer_reaction,16)
-	label(body,"Выберите изделие на складе или перетащите его из нижней полосы прямо на покупателя.",17)
+	label(body,"Выберите изделие со склада, чтобы предложить его посетителю или передать по заказу.",17)
 	button(body,"Показать изделия",func(): modal = "inventory"; refresh())
 	if game.phase == 0: label(body,"Стража ищет надёжное оружие. Сдавайте заказы с доски слева, чтобы заработать имя.",17)
 
@@ -337,12 +385,13 @@ func inspect_panel(body: Node) -> void:
 		label(body,"Предмет уже передан другому владельцу.")
 		return
 	label(body,game.item_name(item),24)
-	var art := Art.new()
-	art.kind = int(item.kind)
+	var art := ModelPreview.new()
+	art.item = item
 	art.custom_minimum_size = Vector2(0,180)
 	body.add_child(art)
 	label(body,"Сила %d · Подвиги %d · Предложение %d золота" % [item.power,item.kills,game.sale_quote(item)],18)
-	if scene == "shop":
+	label(body,game.item_material(item),17)
+	if not game.current_customer().is_empty():
 		button(body,"Предложить покупателю · %d золота · 1 ч" % game.sale_quote(item),func(): sell_item(selected_item),not game.can_act() or game.current_customer().is_empty())
 		if not game.orders.is_empty() and int(item.kind)==int(game.orders[0].kind):
 			button(body,"Передать по заказу · %d золота · 1 ч" % (int(game.orders[0].reward)+int(item.quality)*15),func(): sell_item(selected_item,true),not game.can_act())
@@ -363,7 +412,7 @@ func upgrade_panel(body: Node) -> void:
 	label(body,"Уровень мастерства %d из 3" % game.level,26)
 	label(body,"Более точный инструмент и хорошая печь открывают следующее качество. На верстаке можно выбрать Q1–Q3; высокое качество требует больше материалов.",19)
 	button(body,"Улучшить мастерскую · %d золота · 6 ч" % (game.level*80),func(): act(game.upgrade()),not game.can_act() or game.level>=3 or game.gold < game.level*80)
-	button(body,"Подойти к верстаку",func(): navigate_room("bench"))
+	button(body,"Вернуться к рабочему месту",func(): modal = ""; refresh())
 
 func sell_item(id: int, as_order: bool = false) -> void:
 	var result: String = game.sell(id,as_order)
@@ -372,56 +421,37 @@ func sell_item(id: int, as_order: bool = false) -> void:
 	act(result)
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and event.keycode == KEY_SPACE:
-		reveal_hotspots = event.pressed
-		queue_redraw()
-	if event is InputEventKey and event.keycode == KEY_ESCAPE and event.pressed:
+	if not world_view: return
+	if event is InputEventMouseMotion and world_view.walk_active:
+		world_view.player.look(event.relative)
+		return
+	if not event is InputEventKey or not event.pressed or event.echo: return
+	if event.keycode == KEY_ESCAPE:
 		if modal != "": modal = ""; refresh()
-		elif scene != "workshop": navigate_room("workshop")
+		elif scene in ["bench","map"]: navigate_room(return_location)
+		else: input_paused = not input_paused; refresh()
+		get_viewport().set_input_as_handled()
+	elif event.physical_keycode == KEY_E or event.keycode == KEY_E:
+		interact()
+		get_viewport().set_input_as_handled()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_instance_valid(world_view):
+		input_paused = true
+		world_view.set_active(false)
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		call_deferred("refresh")
 
 func _gui_input(event: InputEvent) -> void:
-	if modal != "": return
-	if event is InputEventMouseMotion:
-		pointer = local_point(event.position)
-		hover = -1
-		var hotspots: Array = room_hotspots()
-		for index in hotspots.size():
-			if hotspots[index].rect.has_point(pointer): hover = index
-		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if hover >= 0 or pointer.y >= 655 else Control.CURSOR_ARROW
-		queue_redraw()
-	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT: return
-	pointer = local_point(event.position)
-	if event.pressed:
-		if pointer.y >= 655:
-			if pointer.x < 165:
-				if scene in ["bench","map","shop"]: navigate_room("workshop")
-				else: open_ledger(0)
-			elif pointer.x < 300: navigate_room("map")
-			elif pointer.x < 415: modal = "inventory"; refresh()
-			elif pointer.x < 535: act(game.wait_hours(6))
-			elif pointer.x >= 1120:
-				if game.has_event() or not game.work.is_empty(): open_ledger(5)
-			else:
-				var index: int = int((pointer.x - 550) / 110)
-				var available: Array = game.available_items()
-				if index >= 0 and index < mini(5,available.size()):
-					drag_item = int(available[index].id)
-					selected_item = drag_item
-			return
-		if scene == "bench": return
-		for hotspot in room_hotspots():
-			if hotspot.rect.has_point(pointer):
-				trigger(hotspot.id)
-				break
-	elif drag_item != -1:
-		selected_item = drag_item
-		drag_item = -1
-		modal = "inspect"
-		if scene == "shop" and Rect2(685,135,345,385).has_point(pointer): message = "Покупатель рассматривает ваше изделие. Выберите обычную продажу или сдачу по заказу."
-		refresh()
+	if modal != "" or world_view.is_walking(): return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var at: Vector2 = local_point(event.position)
+		if Rect2(18,665,280,39).has_point(at): navigate_room(return_location)
 
 func _process(delta: float) -> void:
 	animation_time += delta
+	if world_view and world_view.walk_active: aim = world_view.aimed_interaction(game)
+	else: aim = {}
 	message_time = maxf(0,message_time-delta)
 	queue_redraw()
 
@@ -437,35 +467,27 @@ func caption(value: String, position: Vector2, font_size: int = 17, color: Color
 	draw_string(ThemeDB.fallback_font,position,value,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size,color)
 
 func _draw() -> void:
-	if textures.is_empty(): return
+	if not world_view: return
 	draw_set_transform(Vector2.ZERO,0,size/Vector2(1280,720))
-	var background: String = "workbench" if scene in ["bench","map"] else scene
-	draw_texture_rect(textures[background],Rect2(0,0,1280,720),false)
-	if scene == "map": draw_map()
-	if scene == "workshop":
-		if game.workstations.armor:
-			plaque(Rect2(35,270,190,145),Color("423a2b"))
-			Art.paint(self,Rect2(65,280,130,96),3)
-			caption("Бронный верстак",Vector2(49,399),16,GOLD)
-		draw_circle(Vector2(660,354),72,Color(1,0.45,0.1,0.025+sin(animation_time*4)*0.008))
-		for index in 15:
-			var x: float = 40 + fmod(index*71 + sin(animation_time*0.2+index)*20,420)
-			var y: float = fmod(index*39+animation_time*6,570)
-			draw_circle(Vector2(x,y),1.1,Color(1,0.87,0.57,0.13))
-	for index in room_hotspots().size():
-		var hotspot: Dictionary = room_hotspots()[index]
-		if hover == index or reveal_hotspots:
-			draw_rect(hotspot.rect,Color(1,0.8,0.4,0.035))
-			draw_rect(hotspot.rect,Color(0.9,0.73,0.46,0.45),false,1.0)
-			if reveal_hotspots:
-				plaque(Rect2(hotspot.rect.position+Vector2(3,3),Vector2(minf(260,hotspot.rect.size.x-6),30)))
-				caption(hotspot.name,hotspot.rect.position+Vector2(12,24),14)
+	draw_texture_rect(world_view.get_texture(),Rect2(0,0,1280,720),false)
 	plaque(Rect2(18,16,260,62))
 	caption("УГОЛЬ И СЛАВА",Vector2(35,44),22,GOLD)
-	var locations: Dictionary = {"workshop":"Мастерская · Арброд", "shop":"Торговый зал", "bench":"Сборочный верстак", "map":"Дороги Империи"}
+	var locations: Dictionary = {"workshop":"Лавка и двор", "shop":"Лавка и двор", "bench":"Работа у верстака", "map":"Окрестные дороги"}
 	caption(locations.get(scene,"Арброд"),Vector2(35,65),14)
 	plaque(Rect2(818,16,444,50))
 	caption("%s    ·    %d золота    ·    Реп. %d" % [game.clock_text(),game.gold,game.reputation],Vector2(835,47),16)
+	if world_view.is_walking():
+		if modal == "" and not input_paused:
+			draw_circle(Vector2(640,360),2.5,Color(1,1,1,0.9))
+			if not aim.is_empty():
+				plaque(Rect2(390,405,500,40))
+				caption("E  ·  " + str(aim.name),Vector2(410,432),19,GOLD)
+		plaque(Rect2(18,661,700,40))
+		caption("WASD — ходьба   Shift — быстрее   Мышь — обзор   E — действие   Esc — курсор",Vector2(30,687),15)
+		if message_time > 0:
+			plaque(Rect2(18,610,1240,34))
+			caption(message.left(135),Vector2(30,633),14)
+		return
 	if message_time > 0 and scene != "bench":
 		plaque(Rect2(20,605,1240,38),Color(0.1,0.08,0.055,0.88))
 		caption(message.left(138) + ("…" if message.length()>138 else ""),Vector2(36,630),15)
@@ -475,48 +497,9 @@ func _draw() -> void:
 		caption(hotspot.name,Vector2(452,630),17,GOLD)
 	draw_rect(Rect2(0,653,1280,67),Color(0.075,0.055,0.04,0.96))
 	draw_line(Vector2(0,653),Vector2(1280,653),GOLD.darkened(0.5),2)
-	var buttons: Array = ["← Отойти" if scene != "workshop" else "Письма", "Карта", "Склад", "Отдых 6 ч"]
-	var rectangles: Array = [Rect2(18,665,140,39),Rect2(173,665,120,39),Rect2(307,665,100,39),Rect2(421,665,110,39)]
-	for index in 4:
-		plaque(rectangles[index],Color("30261c"))
-		caption(buttons[index],rectangles[index].position+Vector2(12,25),16,GOLD)
-	var available: Array = game.available_items()
-	for index in mini(5,available.size()):
-		var rect := Rect2(550+index*110,660,103,52)
-		plaque(rect,Color("24221a"))
-		Art.paint(self,Rect2(rect.position+Vector2(5,4),Vector2(93,35)),int(available[index].kind))
-		caption("Q%d" % (int(available[index].quality)+1),rect.position+Vector2(8,46),11,GOLD)
-	if available.is_empty(): caption("Готовые изделия появятся здесь",Vector2(568,691),14,Color("9a886c"))
-	if game.has_event() or not game.work.is_empty():
-		plaque(Rect2(1120,662,146,45),Color("69422b"))
-		caption("! Донесение" if game.has_event() else "Продолжить",Vector2(1131,690),16,GOLD)
-	else: caption("Пробел: объекты",Vector2(1120,689),13,Color("9a886c"))
-	if drag_item != -1:
-		var item: Dictionary = game.item_by_id(drag_item)
-		if not item.is_empty(): Art.paint(self,Rect2(pointer-Vector2(140,35),Vector2(280,70)),int(item.kind))
-
-func draw_map() -> void:
-	var paper := Rect2(110,110,1055,485)
-	plaque(paper,Color("d6bd8d"))
-	for index in 12:
-		draw_arc(Vector2(730+index*25,485),170+index*4,PI,TAU,50,Color(0.4,0.4,0.2,0.12),1,true)
-	var points: Array = [Vector2(240,490),Vector2(490,300),Vector2(785,420),Vector2(1030,245)]
-	for index in 3: draw_dashed_line(points[index],points[index+1],Color("8c7044"),3,7,true)
-	for index in 4:
-		var pos: Vector2 = points[index]
-		var color := Color("706847")
-		if index>0 and game.zones[index-1].control != "friendly": color = Color("9e5538")
-		if index == 0:
-			draw_rect(Rect2(pos-Vector2(27,15),Vector2(54,39)),color)
-			draw_colored_polygon(PackedVector2Array([pos+Vector2(-38,-15),pos+Vector2(-22,-23),pos+Vector2(0,-39),pos+Vector2(22,-23),pos+Vector2(38,-15)]),Color("815d37"))
-		else:
-			for offset in [-24,0,24]:
-				draw_colored_polygon(PackedVector2Array([pos+Vector2(offset-23,15),pos+Vector2(offset,-35-abs(offset)/2),pos+Vector2(offset+23,15)]),color)
-			draw_arc(pos,47,0,TAU,50,Color("886b3e"),1,true)
-		var names: Array = ["АРБРОД", "Степной тракт", "Старая штольня", "Красный перевал"]
-		caption(names[index],pos+Vector2(-72,70),18,INK)
-	caption("КАРТА ОКРЕСТНЫХ ЗЕМЕЛЬ",Vector2(385,155),22,Color("664a2a"))
-	caption("Нажмите на дорогу, чтобы подготовить поход или прочитать донесения.",Vector2(265,565),16,Color("745a38"))
+	plaque(Rect2(18,665,280,39),Color("30261c"))
+	caption("Отойти от верстака · Esc",Vector2(30,690),16,GOLD)
+	caption("Мышь — работа с предметом",Vector2(335,690),15)
 
 func play_sound(kind: String) -> void:
 	if not sound: return

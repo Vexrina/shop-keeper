@@ -274,9 +274,17 @@ func test_interface(ui) -> void:
 	ui.game = State.new()
 	ui.navigate_room("workshop")
 	await process_frame
-	ui._gui_input(mouse_event(Vector2(300,520)*ui.size/Vector2(1280,720),true))
+	ui.world_view.player.spawn(Vector3(-4,0.12,1.0),0)
+	ui.world_view.player.move_input(Vector2(0,-1))
+	for frame in 10: await physics_frame
+	ui.world_view.player.clear_move_input()
+	ui.world_view.player.look(Vector2(0,200))
+	var interact_event := InputEventKey.new()
+	interact_event.keycode = KEY_E
+	interact_event.pressed = true
+	ui._input(interact_event)
 	await process_frame
-	check(ui.scene == "bench" and ui.bench != null, "The physical workbench hotspot opens a crafting close-up")
+	check(ui.scene == "bench" and ui.bench != null, "Walking to the workbench and pressing E opens crafting")
 	var bench = ui.bench
 	var scale: Vector2 = bench.size/Vector2(1280,720)
 	for index in 3:

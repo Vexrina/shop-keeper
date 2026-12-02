@@ -4,7 +4,8 @@ extends Control
 signal completed(kind: int, quality: int)
 signal sound_requested(kind: String)
 signal draft_changed
-const Art = preload("res://scripts/weapon_art.gd")
+const Stage3D = preload("res://scripts/bench_stage.gd")
+var model_view: SubViewport
 const RECIPES = preload("res://scripts/campaign_state.gd").RECIPES
 var kind: int = 0
 var quality: int = 0
@@ -24,6 +25,9 @@ var rubbing: bool = false
 var instruction: String = "Соберите предмет: перетащите три детали на контур."
 
 func _ready() -> void:
+	model_view = Stage3D.new()
+	add_child(model_view)
+	model_view.sync(self)
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	resized.connect(queue_redraw)
@@ -192,6 +196,8 @@ func _gui_input(event: InputEvent) -> void:
 			place_part(selected_part, pointer)
 
 func _process(delta: float) -> void:
+	if model_view:
+		model_view.sync(self)
 	if spark_time > 0:
 		spark_time = maxf(0, spark_time - delta)
 		queue_redraw()
@@ -201,6 +207,10 @@ func label_at(value: String, position: Vector2, font_size: int = 17, color: Colo
 
 func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0, size / Vector2(1280,720))
+	if stage == "assembly":
+		for i in 3:
+			if not placed[i]: draw_style_box(plaque(Color("302f24")),tray(i))
+	if model_view: draw_texture_rect(model_view.get_texture(),Rect2(0,0,1280,720),false)
 	for index in RECIPES.size():
 		var rect := Rect2(250 + index * 155,110,145,38)
 		draw_style_box(plaque(Color("ba9960") if index == kind else Color("514632")), rect)
@@ -210,13 +220,13 @@ func _draw() -> void:
 		draw_style_box(plaque(Color("ba9960") if index == quality else Color("514632")), rect)
 		label_at("Q%d" % (index + 1), rect.position + Vector2(28,21), 16)
 	var recipe: Dictionary = RECIPES[kind]
+	draw_style_box(plaque(Color("302f24")),Rect2(265,151,750,31))
 	label_at("%d железа · %d дерева · %d ч. · Сила %d · Цена %d" % [int(recipe.iron) * (quality+1) + (1 if processing == "reinforced" else 0), int(recipe.wood) * (quality+1), int(recipe.hours) + quality, int(recipe.power)+quality*3+(2 if processing == "reinforced" else 0),int(recipe.price)+quality*24+(10 if processing == "reinforced" else 0)], Vector2(280,174), 16)
 	for index in 2:
 		var rect := Rect2(280 + index * 325,185,310,32)
 		var chosen: bool = (processing == "standard") == (index == 0)
 		draw_style_box(plaque(Color("ba9960") if chosen else Color("514632")),rect)
 		label_at("Обычная обработка" if index == 0 else "Усиленная: +1 железо, +2 сила, +10 цена",rect.position+Vector2(7,21),13)
-	Art.paint(self, Rect2(240,241,800,185), kind, placed, stage in ["ready","finished"], 0.35 if stage == "forge" else 0.0)
 	if stage == "assembly":
 		for index in 3:
 			if not placed[index]:
@@ -225,12 +235,9 @@ func _draw() -> void:
 				draw_rect(rect, Color(0.9,0.74,0.41,0.55 if selected_part == index else 0.18), false, 1)
 			var rect: Rect2 = tray(index)
 			if not placed[index]:
-				draw_style_box(plaque(Color("302f24")), rect)
-				var masks: Array = [index==0,index==1,index==2]
-				Art.paint(self, Rect2(rect.position + Vector2(5,5), rect.size - Vector2(10,25)), kind, masks, true, 0.0, true)
 				label_at((["Основа", "Обод", "Умбон"] if kind == 3 else ["Клинок / навершие", "Крепление", "Рукоять"])[index], rect.position + Vector2(10,74), 13)
 		if selected_part >= 0:
-			Art.paint(self, Rect2(pointer - Vector2(150,40), Vector2(300,80)), kind, [selected_part==0,selected_part==1,selected_part==2], true, 0.0, true)
+			label_at("Перенесите деталь на её место", pointer + Vector2(10,-12), 14)
 	elif stage == "forge":
 		for index in 3:
 			var position: Vector2 = hit_position(index)

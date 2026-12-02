@@ -1,0 +1,177 @@
+{
+  "schema": 1,
+  "style": "original faceted craft diorama",
+  "units": "metres",
+  "source_generator": "tools/build_shop_3d.py",
+  "coordinates": "Blender(x,y,z) -> Godot(x,z,-y)",
+  "character_forward": "Godot +Z",
+  "character_height": 1.85,
+  "grips": {
+    "WeaponGrip": [
+      0.43,
+      0.94,
+      0.04
+    ],
+    "OffhandGrip": [
+      -0.43,
+      0.94,
+      0.04
+    ]
+  },
+  "item_up": "Godot +Y",
+  "item_origin": "hand grip / shield back centre",
+  "exports": [
+    {
+      "path": "workshop.glb",
+      "objects": 164,
+      "triangles": 14784,
+      "bytes": 1074904
+    },
+    {
+      "path": "shop.glb",
+      "objects": 140,
+      "triangles": 12596,
+      "bytes": 910324
+    },
+    {
+      "path": "workbench.glb",
+      "objects": 45,
+      "triangles": 4672,
+      "bytes": 336204
+    },
+    {
+      "path": "map.glb",
+      "objects": 54,
+      "triangles": 3716,
+      "bytes": 281736
+    },
+    {
+      "path": "characters/mira.glb",
+      "objects": 56,
+      "triangles": 3532,
+      "bytes": 288264
+    },
+    {
+      "path": "characters/borin.glb",
+      "objects": 53,
+      "triangles": 3372,
+      "bytes": 276632
+    },
+    {
+      "path": "characters/teya.glb",
+      "objects": 67,
+      "triangles": 3860,
+      "bytes": 324272
+    },
+    {
+      "path": "characters/runa.glb",
+      "objects": 56,
+      "triangles": 3532,
+      "bytes": 289420
+    },
+    {
+      "path": "characters/oswin.glb",
+      "objects": 53,
+      "triangles": 3372,
+      "bytes": 277396
+    },
+    {
+      "path": "characters/lina.glb",
+      "objects": 67,
+      "triangles": 3860,
+      "bytes": 323964
+    },
+    {
+      "path": "characters/daren.glb",
+      "objects": 53,
+      "triangles": 3364,
+      "bytes": 274840
+    },
+    {
+      "path": "characters/ves.glb",
+      "objects": 52,
+      "triangles": 3384,
+      "bytes": 274364
+    },
+    {
+      "path": "characters/ada.glb",
+      "objects": 54,
+      "triangles": 3536,
+      "bytes": 286556
+    },
+    {
+      "path": "characters/elian.glb",
+      "objects": 52,
+      "triangles": 3384,
+      "bytes": 276312
+    },
+    {
+      "path": "characters/nim.glb",
+      "objects": 58,
+      "triangles": 3676,
+      "bytes": 299040
+    },
+    {
+      "path": "characters/vera.glb",
+      "objects": 54,
+      "triangles": 3536,
+      "bytes": 286576
+    },
+    {
+      "path": "items/sword_standard.glb",
+      "objects": 11,
+      "triangles": 454,
+      "bytes": 37036
+    },
+    {
+      "path": "items/sword_reinforced.glb",
+      "objects": 14,
+      "triangles": 658,
+      "bytes": 55464
+    },
+    {
+      "path": "items/axe_standard.glb",
+      "objects": 5,
+      "triangles": 204,
+      "bytes": 17264
+    },
+    {
+      "path": "items/axe_reinforced.glb",
+      "objects": 7,
+      "triangles": 360,
+      "bytes": 29692
+    },
+    {
+      "path": "items/staff_standard.glb",
+      "objects": 10,
+      "triangles": 412,
+      "bytes": 34140
+    },
+    {
+      "path": "items/staff_reinforced.glb",
+      "objects": 14,
+      "triangles": 556,
+      "bytes": 44328
+    },
+    {
+      "path": "items/shield_standard.glb",
+      "objects": 18,
+      "triangles": 836,
+      "bytes": 71012
+    },
+    {
+      "path": "items/shield_reinforced.glb",
+      "objects": 20,
+      "triangles": 1052,
+      "bytes": 86740
+    },
+    {
+      "path": "lavka.glb",
+      "objects": 464,
+      "triangles": 45812,
+      "bytes": 3300216
+    }
+  ],
+  "active_environment": "lavka.glb",
+  "continuous_space": true
+}

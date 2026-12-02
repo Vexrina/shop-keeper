@@ -9,13 +9,20 @@ var kind: int = 0
 var parts: Array = [true,true,true]
 var polished: bool = true
 var warmth: float = 0.0
+var item: Dictionary = {}:
+	set(value):
+		item = value
+		queue_redraw()
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	resized.connect(queue_redraw)
 
 func _draw() -> void:
-	paint(self,Rect2(Vector2.ZERO,size),kind,parts,polished,warmth)
+	if not item.is_empty():
+		preload("res://scripts/character_art.gd").paint_item(self, Rect2(Vector2.ZERO, size), item)
+	else:
+		paint(self,Rect2(Vector2.ZERO,size),kind,parts,polished,warmth)
 
 static func sprite(index: int) -> Dictionary:
 	if texture_cache.has(index): return texture_cache[index]

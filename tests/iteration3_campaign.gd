@@ -62,9 +62,19 @@ func earn(state, fame: int, cash: int = 0) -> void:
 		guard += 1
 	check(state.reputation >= fame and state.gold >= cash, "Achievable commissions finance progression without resource grants")
 
-func test_campaign() -> void:
+func test_campaign(legacy_version: int = 0) -> void:
 	# No assignments to economic/progression fields in this end-to-end path.
 	var state = State.new()
+	if legacy_version > 0:
+		var legacy: Dictionary = state.export_data()
+		legacy.version = legacy_version
+		for person in legacy.characters.values():
+			for key in ["class_id","equipment","personal_inventory"]: person.erase(key)
+		if legacy_version == 2:
+			for key in State.SOCIAL_KEYS + State.WORKSHOP_KEYS: legacy.erase(key)
+		var imported = State.new()
+		check(imported.import_data(JSON.parse_string(JSON.stringify(legacy))), "Legacy starting campaign imports before unassisted playthrough")
+		state = imported
 	for i in 3: check(commission(state), "A different starting commission completes")
 	check(state.workstation_reason("armor") == "", "Three starting commissions meet armor prerequisites")
 	state.unlock_workstation("armor")
@@ -182,6 +192,8 @@ func test_legacy() -> void:
 
 func run() -> void:
 	test_campaign()
+	test_campaign(2)
+	test_campaign(4)
 	test_interruptions()
 	test_legacy()
 	if FileAccess.file_exists(TEST_SAVE): DirAccess.remove_absolute(TEST_SAVE)

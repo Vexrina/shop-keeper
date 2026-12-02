@@ -4,9 +4,12 @@ signal action_taken(result: String)
 signal section_requested(index: int)
 signal contract_requested(group_index: int)
 signal restart_requested
+signal roster_mode_requested(mode: String)
 
 const State = preload("res://scripts/campaign_state.gd")
 const LocationArt = preload("res://scripts/location_art.gd")
+const CharacterArt = preload("res://scripts/model_preview.gd")
+const ItemArt = preload("res://scripts/model_preview.gd")
 const INK = Color("392b1e")
 const MUTED = Color("79664c")
 const GOLD = Color("805124")
@@ -28,6 +31,7 @@ var message: String = "Новая лавка в Арброде. Начните �
 var save_enabled: bool = true
 var embedded: bool = false
 var load_on_ready: bool = true
+var roster_mode: String = "own"
 
 func _ready() -> void:
 	if load_on_ready: game.load_game()
@@ -290,7 +294,7 @@ func workshop() -> void:
 	button(finishes, "Усиленная обработка" + (" ✓" if processing == "reinforced" else ""), func(): processing = "reinforced"; render())
 	var data: Dictionary = State.RECIPES[recipe]
 	text(forge, "%s · Q%d" % [data.name, quality + 1], 25)
-	text(forge, "Сила %d · Цена от %d золота · %d железа + %d дерева" % [int(data.power) + quality * 3, int(data.price) + quality * 24, int(data.iron) * (quality + 1), int(data.wood) * (quality + 1)], 17, GOLD)
+	text(forge, "Сила %d · Цена от %d золота · %d железа + %d дерева" % [int(data.power) + quality * 3 + (2 if processing == "reinforced" else 0), int(data.price) + quality * 24 + (10 if processing == "reinforced" else 0), int(data.iron) * (quality + 1) + (1 if processing == "reinforced" else 0), int(data.wood) * (quality + 1)], 17, GOLD)
 	text(forge, "Усиленная обработка: +1 железо, +2 силы, +10 к базовой цене." if processing == "reinforced" else "Обычная обработка: базовые затраты и характеристики.", 15, MUTED)
 	var craft_blocked: String = game.craft_reason(recipe, quality, processing)
 	if not craft_blocked.is_empty(): text(forge, craft_blocked, 15, RED)
@@ -322,6 +326,11 @@ func inventory(trading: bool) -> void:
 	for item in game.available_items():
 		var box := card(content)
 		text(box, game.item_name(item), 21)
+		var art := ItemArt.new()
+		art.item = item
+		art.custom_minimum_size = Vector2(120,100)
+		box.add_child(art)
+		text(box, game.item_material(item), 15, MUTED)
 		text(box, "Сила %d · Подвиги %d%s" % [item.power, item.kills, " · Обработано солями" if item.get("treated", false) else ""], 16, GOLD)
 		var actions := flow(box)
 		if trading:
@@ -338,6 +347,7 @@ func shop() -> void:
 	var visitor := card(content, true)
 	var customer: Dictionary = game.current_customer()
 	if not customer.is_empty():
+		portrait(visitor, str(customer.id))
 		text(visitor, "%s · Отношения %d" % [customer.name, customer.relationship], 23, GOLD)
 		text(visitor, game.customer_request_text(), 17)
 		text(visitor, "Занятия: %s" % ", ".join(customer.occupations), 15, MUTED)
@@ -381,49 +391,93 @@ func city() -> void:
 		button(personal, "К городским воротам →", navigate.bind(5))
 	if game.phase == 2: front_cards(content)
 
+func portrait(parent: Node, character_id: String) -> Control:
+	var art := CharacterArt.new()
+	art.person = game.character(character_id)
+	art.equipment = game.equipment_items(character_id)
+	art.custom_minimum_size = Vector2(150, 195)
+	parent.add_child(art)
+	return art
+
+func person_card(parent: Node, character_id: String, editable: bool = false) -> VBoxContainer:
+	var person: Dictionary = game.character(character_id)
+	var box := card(parent)
+	var top := row(box)
+	portrait(top, character_id)
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(details)
+	text(details, str(person.name), 22, GOLD if person.alive else RED)
+	text(details, game.class_description(character_id), 16)
+	text(details, "Отношения %d · %s" % [person.relationship, game.character_status(character_id)], 15, MUTED)
+	text(details, "Сила %d" % game.character_power(character_id), 17, GOLD)
+	for slot in ["weapon", "offhand"]:
+		var equipped: Dictionary = {}
+		for item in game.equipment_items(character_id):
+			if str(item.slot) == slot: equipped = item
+		var slot_name: String = "Оружие" if slot == "weapon" else "Щит"
+		text(details, slot_name + ": " + ("пусто" if equipped.is_empty() else game.item_name(equipped)), 15)
+		if editable and not equipped.is_empty():
+			button(details, "Снять: " + slot_name, func(): act(game.unequip_character(character_id, slot)), not game.can_act() or not game.own_expedition().is_empty())
+	if editable:
+		for item in game.available_items():
+			var reason: String = game.equipment_reason(character_id, int(item.id))
+			var slot: String = str(item.get("slot", "offhand" if int(item.kind) == 3 else "weapon"))
+			if slot.is_empty(): slot = "offhand" if int(item.kind) == 3 else "weapon"
+			var previous: Dictionary = game.item_by_id(int(person.get("equipment", {}).get(slot, -1)))
+			var delta: int = int(item.power) - (0 if previous.is_empty() else int(previous.power))
+			text(box, "%s · сила %d (%+d)" % [game.item_name(item), item.power, delta], 15, MUTED)
+			if not reason.is_empty(): text(box, reason, 14, RED)
+			button(box, "Надеть #%d" % int(item.id), func(): act(game.equip_character(character_id, int(item.id))), not reason.is_empty(), reason)
+	return box
+
 func party() -> void:
-	heading("Люди, которым вы доверяете", "Временные группы приходят со своим составом и оружием. Постоянных героев вы нанимаете и снаряжаете сами.")
-	for index in game.groups.size():
-		var group: Dictionary = game.groups[index]
-		var box := card(content)
-		text(box, "%s · %d/3 бойцов" % [group.name, group.members], 22, GOLD)
-		text(box, group.build, 16, MUTED)
-		for id in group.get("member_ids", []):
-			var person: Dictionary = game.character(str(id))
-			if not person.is_empty(): text(box, "%s · личные отношения %d · %s" % [person.name, person.relationship, "погиб" if not bool(person.alive) else ("в городе" if game.character_available(str(id)) else "в походе")], 15, MUTED)
-		text(box, "Сила %d · Контракт %d золота · Требуется репутация %d · Доверие %d/6" % [int(int(group.power) * int(group.members) / 3), group.fee, group.rep, group.trust])
-		text(box, "Доверие 2: маршрут и груз · 4: события · 6: тактика. Опасный приказ группа может отклонить.", 14, MUTED)
-		var reason: String = game.departure_reason(0, index, packed_food, packed_water, packed_medicine, "gather")
-		text(box, "Готова к контракту" if reason.is_empty() else reason, 15, GREEN if reason.is_empty() else RED)
-		button(box, "Подготовить контракт: %s →" % group.name, prepare_contract.bind(index), false, "Выбрать маршрут и припасы; деньги спишутся только при отправке.")
+	heading("Люди, которым вы доверяете", "Один человек — одна история. Свой отряд можно оснащать и менять; готовые группы самостоятельно распоряжаются покупками.")
+	if game.party_unlocked:
+		var tabs := flow(content)
+		button(tabs, "Свой отряд" + (" ✓" if roster_mode == "own" else ""), switch_roster.bind("own"))
+		button(tabs, "Готовые группы" + (" ✓" if roster_mode == "groups" else ""), switch_roster.bind("groups"))
+		if roster_mode == "groups":
+			ready_parties()
+			return
 	if not game.party_unlocked:
+		ready_parties()
 		var unlock := card(content, true)
 		text(unlock, "СВОЙ ОТРЯД", 15, GOLD)
 		button(unlock, "Открыть · репутация 8 · 60 золота · 2 ч", func(): act(game.unlock_party()), not game.can_act() or game.phase < 1 or game.reputation < 8 or game.gold < 60)
 		return
 	text(content, "Свой отряд · %d/3 героев · Сила %d" % [game.alive_party().size(), game.party_power()], 23)
+	text(content, "Знакомство снижает цену найма до 10 золота. Вместимость — три человека; отпущенный герой возвращается к жизни в городе.", 15, MUTED)
+	text(content, game.group_traits(-1), 15, MUTED)
 	for index in game.heroes.size():
 		var hero: Dictionary = game.heroes[index]
-		var box := card(content, hero.hired and hero.alive)
-		text(box, "%s / %s" % [hero.name, hero.role], 21, GOLD if hero.alive else RED)
-		var person: Dictionary = game.character(str(hero.get("character_id", "")))
-		if not person.is_empty(): text(box, "Личные отношения %d · %s" % [person.relationship, "в городе" if game.character_available(str(person.id)) else ("погиб" if not hero.alive else "в походе")], 15, MUTED)
+		var box := person_card(content, str(hero.character_id), bool(hero.hired) and bool(hero.alive))
 		if not hero.alive:
 			text(box, "Погиб. Герой и его снаряжение утрачены навсегда.", 15, RED)
 		elif not hero.hired:
-			button(box, "Нанять · %d золота · 2 ч" % hero.cost, func(): act(game.recruit(index)), not game.can_act() or game.gold < int(hero.cost) or game.alive_party().size() >= 3 or not game.own_expedition().is_empty())
+			var reason: String = game.recruit_reason(index)
+			if not reason.is_empty(): text(box, reason, 15, RED)
+			button(box, "Нанять · %d золота · 2 ч" % game.recruit_cost(index), func(): act(game.recruit(index)), not reason.is_empty(), reason)
 		else:
-			var equipped: Dictionary = game.item_by_id(int(hero.item))
-			text(box, "Базовая сила %d · %s" % [hero.power, "Без оружия" if equipped.is_empty() else game.item_name(equipped)], 16)
-			var options := OptionButton.new()
-			options.add_item("Выдать предмет со склада…", -1)
-			options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			for item in game.available_items(): options.add_item("%s / сила %d" % [game.item_name(item), item.power], int(item.id))
-			options.disabled = not game.own_expedition().is_empty() or game.phase == 4
-			options.item_selected.connect(func(selected):
-				if selected > 0: act(game.equip(index, options.get_item_id(selected))))
-			box.add_child(options)
-			button(box, "Вернуть оружие на склад", func(): act(game.equip(index, -1)), equipped.is_empty() or not game.own_expedition().is_empty() or game.phase == 4)
+			button(box, "Отпустить из отряда", func(): act(game.dismiss(index)), not game.can_act() or not game.own_expedition().is_empty(), "Снаряжение вернётся на склад, личные отношения сохранятся.")
+
+func ready_parties() -> void:
+	for index in game.groups.size():
+		var group: Dictionary = game.groups[index]
+		var box := card(content)
+		text(box, "%s · %d/3 бойцов" % [group.name, group.members], 22, GOLD)
+		text(box, game.group_traits(index), 16, MUTED)
+		text(box, "Сила %d · Контракт %d золота · Требуется репутация %d · Доверие %d/6" % [game.group_power(index), group.fee, group.rep, group.trust])
+		text(box, "Доверие 2: маршрут и груз · 4: события · 6: тактика. Опасный приказ группа может отклонить.", 14, MUTED)
+		var reason: String = game.departure_reason(0, index, packed_food, packed_water, packed_medicine, "gather")
+		text(box, "Готова к контракту" if reason.is_empty() else reason, 15, GREEN if reason.is_empty() else RED)
+		button(box, "Подготовить контракт: %s →" % group.name, prepare_contract.bind(index), false, "Выбрать маршрут и припасы; деньги спишутся только при отправке.")
+		for id in group.get("member_ids", []): person_card(box, str(id))
+
+func switch_roster(mode: String) -> void:
+	roster_mode = mode
+	if embedded: roster_mode_requested.emit(mode)
+	else: render()
 
 func prepare_contract(group_index: int) -> void:
 	selected_group = group_index + 1
