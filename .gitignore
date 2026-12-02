@@ -9,6 +9,7 @@
 /plan/
 
 # Generated builds and local editor configuration
+/screenshots/
 /build/
 /dist/
 /export_templates/
@@ -20,5 +21,8 @@
 **/obj/
 export_credentials.cfg
 *.tmp
+__pycache__/
+*.pyc
+*.blend1
 .env
 .env.*
