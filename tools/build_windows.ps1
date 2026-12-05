@@ -1,11 +1,11 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$Godot,
-    [string]$Version = '0.2.0'
+    [string]$Version = '0.3.0'
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
-$stagePath = Join-Path $projectRoot 'build/windows-project'
+$stagePath = Join-Path $projectRoot "build/windows-project-$Version"
 $outputPath = Join-Path $projectRoot "dist/shop-keeper-$Version-windows-x64"
 $templatePath = Join-Path $projectRoot 'build/templates/windows_release_x86_64.exe'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -17,19 +17,10 @@ if (-not (Test-Path -LiteralPath $templatePath)) {
 }
 New-Item -ItemType Directory -Force -Path $stagePath, $outputPath | Out-Null
 [IO.File]::WriteAllText((Join-Path $projectRoot 'build/.gdignore'), '', $utf8)
-foreach ($folder in @('scripts', 'scenes')) {
-    New-Item -ItemType Directory -Force -Path (Join-Path $stagePath $folder) | Out-Null
+foreach ($folder in @('scripts', 'scenes', 'assets')) {
+    Copy-Item -LiteralPath (Join-Path $projectRoot $folder) -Destination $stagePath -Recurse -Force
 }
-foreach ($scriptName in @('main.gd', 'game_state.gd', 'campaign_state.gd', 'location_art.gd', 'ledger.gd', 'craft_bench.gd', 'weapon_art.gd')) {
-    Copy-Item -LiteralPath (Join-Path $projectRoot "scripts/$scriptName") -Destination (Join-Path $stagePath 'scripts') -Force
-}
-Copy-Item -LiteralPath (Join-Path $projectRoot 'scenes/main.tscn') -Destination (Join-Path $stagePath 'scenes') -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot 'icon.svg') -Destination $stagePath -Force
-New-Item -ItemType Directory -Force -Path (Join-Path $stagePath 'assets/art') | Out-Null
-foreach ($imageName in @('workshop.png','shop.png','workbench.png','sword.png','axe.png','staff.png')) {
-    Copy-Item -LiteralPath (Join-Path $projectRoot "assets/art/$imageName") -Destination (Join-Path $stagePath 'assets/art') -Force
-}
-
 # The runtime uses GDScript only. Keep the editor's C# MCP plugin out of the distribution.
 $projectConfig = @"
 config_version=5
@@ -61,7 +52,7 @@ advanced_options=false
 dedicated_server=false
 custom_features=""
 export_filter="all_resources"
-include_filter=""
+include_filter="*.json"
 exclude_filter=""
 export_path=""
 encryption_include_filters=""
@@ -94,26 +85,7 @@ $instructions = @"
 Запустите ShopKeeper.exe. Установка Godot и .NET не требуется.
 Windows x64, OpenGL 3.3.
 
-Нажмите на стол в мастерской. Перетащите три детали на контур предмета.
-Молотом нажмите дважды на каждую отметку, затем зажмите левую кнопку
-и проведите по тёмным следам, чтобы отшлифовать поверхность.
-Заберите изделие, отойдите от стола и перейдите через правую арку в зал.
-Доска заказов находится слева, витрина по центру, покупатель справа.
-Изделия в нижней полосе можно осматривать и перетаскивать на покупателя.
-Пробел показывает активные объекты; Escape закрывает приближение.
-Репутация 4 и 40 золота открывают лицензию на экспедиции.
-Репутация 8 и 60 золота открывают собственный отряд.
-Дальнейшие цели показаны на странице «Кампания».
-
-Действия расходуют часы. Походы и фронт движутся одновременно.
-Донесения останавливают время; после решения продолжите прерванное дело.
-Голод, жажда и поражение могут навсегда убить бойцов и уничтожить их оружие.
-
-Сохранение: %APPDATA%\Godot\app_userdata\shop-keeper\shop_keeper_v2.json
-Новая игра: «Письма» -> «Открыть летопись». Сохранения 0.1 не изменяются.
-
-Короткая кампания: ремесло, экспедиции, наступление, осада и исход.
-Бои рассчитываются автоматически, баланс предварительный.
+WASD — ходьба, мышь — обзор. Подойдите к верстаку и нажмите E, чтобы начать работу.
 
 Godot Engine (MIT): https://godotengine.org/license/
 Source: https://github.com/Vexrina/shop-keeper

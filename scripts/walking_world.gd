@@ -1,12 +1,17 @@
 extends "res://scripts/shop_world.gd"
 ## First-person shop. Rendering assets and campaign rules remain shared.
 const Player = preload("res://scripts/player_controller.gd")
-const LABELS = {"bench":"Рабочий верстак", "armor_bench":"Бронный верстак", "inventory":"Склад изделий", "upgrade":"Печь и улучшение мастерской", "party":"Люди и снаряжение", "shop":"В торговый зал", "workshop":"В мастерскую", "orders":"Доска заказов", "customer":"Поговорить с посетителем", "city":"Поставки и городские дела", "map":"Карта походов", "journal":"Письма и поручения", "wait":"Отдохнуть 6 часов"}
+const LABELS = {"bakery":"Купить еду", "ironworks":"Купить железо", "timberyard":"Купить древесину", "bench":"Рабочий верстак", "armor_bench":"Бронный верстак", "inventory":"Склад изделий", "upgrade":"Печь и улучшение мастерской", "party":"Люди и снаряжение", "shop":"В торговый зал", "workshop":"В мастерскую", "orders":"Доска заказов", "customer":"Поговорить с посетителем", "city":"Поставки и городские дела", "map":"Карта походов", "journal":"Письма и поручения", "wait":"Отдохнуть 6 часов"}
 var player: CharacterBody3D
 var studio_camera: Camera3D
 var room_positions: Dictionary = {}
 var walk_active: bool = false
 var view_mode: String = "workshop"
+# Enter through the street door and stop at the public face of the counter.
+const VISITOR_ROUTE = [Vector3(6.5,-0.165,7.7), Vector3(6.5,0,4.95), Vector3(6.5,0,2.3), Vector3(4.6,0,2.3), Vector3(4.6,0,1.22)]
+signal customer_arrived
+var arrival: Tween
+var resident_id := ""
 const REACH: float = 2.4
 
 func _ready() -> void:
@@ -53,6 +58,7 @@ func show_location(value: String, game) -> void:
 			player.spawn(saved.position,float(saved.yaw))
 			player.eye.rotation.x = float(saved.pitch)
 		else: player.spawn(Vector3(-1.6,0.12,2.8),0.65)
+	preload("res://scripts/apprentice_actor.gd").sync(room,game)
 	view_mode = value
 	if is_walking():
 		camera = player.camera
@@ -69,15 +75,33 @@ func show_location(value: String, game) -> void:
 	var gear: Array = game.equipment_items(str(person.get("id","")))
 	var signature: String = JSON.stringify([person.get("id",""),gear])
 	if signature != resident_signature:
+		var next_id := str(person.get("id",""))
+		var start := float(VISITOR_ROUTE.size()-1) if resident_signature.is_empty() else 0.0
+		var delay := 0.0
 		if is_instance_valid(resident):
-			room.remove_child(resident)
-			resident.queue_free()
+			var progress := float(resident.get_meta("route_progress"))
+			if arrival: arrival.kill()
+			if next_id == resident_id:
+				start = progress
+				resident.queue_free()
+			else:
+				var departure := resident.create_tween()
+				move_visitor(departure,resident,progress,0.0)
+				departure.tween_callback(resident.queue_free)
+				delay = 1.0
 		resident = null
+		resident_id = next_id
 		resident_signature = signature
 		if not person.is_empty():
 			resident = ModelStage.build_character(person,gear)
 			room.add_child(resident)
-			resident.position = Vector3(4.6,0,-1.15)
+			set_route_position(start,resident,true)
+			arrival = resident.create_tween()
+			if delay > 0: arrival.tween_interval(delay)
+			move_visitor(arrival,resident,start,float(VISITOR_ROUTE.size()-1))
+			arrival.tween_callback(func():
+				resident.rotation.y = PI
+				customer_arrived.emit())
 	if is_instance_valid(resident) and not resident.has_node("ResidentCollision"):
 		var body := StaticBody3D.new()
 		body.name = "ResidentCollision"
@@ -89,6 +113,25 @@ func show_location(value: String, game) -> void:
 		collision.position.y = 0.9
 		body.add_child(collision)
 		resident.add_child(body)
+
+func move_visitor(tween: Tween, actor: Node3D, start: float, finish: float) -> void:
+	var progress := start
+	var entering := finish > start
+	while not is_equal_approx(progress,finish):
+		var next := minf(floorf(progress)+1,finish) if entering else maxf(ceilf(progress)-1,finish)
+		var segment := floori(minf(progress,next))
+		var distance: float = VISITOR_ROUTE[segment].distance_to(VISITOR_ROUTE[segment+1]) * absf(next-progress)
+		tween.tween_method(set_route_position.bind(actor,entering),progress,next,distance/2.0)
+		progress = next
+
+func set_route_position(progress: float, actor: Node3D, entering: bool) -> void:
+	var segment := mini(floori(progress),VISITOR_ROUTE.size()-2)
+	var from: Vector3 = VISITOR_ROUTE[segment]
+	var to: Vector3 = VISITOR_ROUTE[segment+1]
+	actor.position = from.lerp(to,progress-segment)
+	var direction := to-from if entering else from-to
+	actor.rotation.y = atan2(direction.x,direction.z)
+	actor.set_meta("route_progress",progress)
 
 func add_box(label: String, at: Vector3, dimensions: Vector3, color: Color) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
@@ -115,6 +158,7 @@ func add_anchor(id: String, at: Vector3) -> void:
 	room.add_child(node)
 
 func prepare_walk_room() -> void:
+	add_anchor("customer",VISITOR_ROUTE.back() + Vector3.UP*1.45)
 	# One imported level contains the yard, grounded doorway and indoor sales area.
 	for at in [Vector3(-4,2.7,-1),Vector3(3,2.7,1),Vector3(6.7,2.7,-2)]:
 		var light := OmniLight3D.new()
@@ -129,6 +173,10 @@ func prepare_walk_room() -> void:
 	model.scale = Vector3.ONE*0.13
 	for marker in model.find_children("Hotspot_*","Node3D",true,false): marker.free()
 	room.add_child(model)
+	for shop in ["ironworks","timberyard","bakery"]:
+		var house := ModelStage.load_model("res://assets/models3d/%s.glb" % shop)
+		house.position = Vector3({"ironworks":3,"timberyard":10,"bakery":-4}[shop],-0.18,14)
+		room.add_child(house)
 	add_mesh_collisions(room)
 
 func add_mesh_collisions(node: Node) -> void:
@@ -192,7 +240,7 @@ func restore_pose_state(data: Dictionary) -> void:
 		var value: Dictionary = data.get("poses",{}).get("workshop",{})
 		var at: Array = value.get("position",[])
 		if at.size() == 3:
-			room_positions.workshop = {"position":Vector3(clampf(float(at[0]),-7.3,7.3),clampf(float(at[1]),0.08,0.3),clampf(float(at[2]),-4.3,4.3)),"yaw":float(value.get("yaw",0)),"pitch":clampf(float(value.get("pitch",0)),-1.39,1.39)}
+			room_positions.workshop = {"position":Vector3(clampf(float(at[0]),-29.5,29.5),clampf(float(at[1]),-0.18,0.3),clampf(float(at[2]),-29.5,29.5)),"yaw":float(value.get("yaw",0)),"pitch":clampf(float(value.get("pitch",0)),-1.39,1.39)}
 	if is_instance_valid(room) and room_positions.has("workshop"):
 		var saved: Dictionary = room_positions.workshop
 		player.spawn(saved.position,float(saved.yaw))

@@ -94,7 +94,10 @@ static func build_character(person: Dictionary, equipment: Array = []) -> Node3D
 		if not item is Dictionary: continue
 		var offhand: bool = type_id(item) == "shield"
 		var attachment: Node3D = grip(model,"OffhandGrip" if offhand else "WeaponGrip",Vector3(-0.43 if offhand else 0.43,0.94,0.04))
-		attachment.add_child(build_item(item))
+		var held := build_item(item)
+		if type_id(item) == "axe":
+			held.rotation_degrees = Vector3(34,0,-12)
+		attachment.add_child(held)
 	if not bool(person.get("alive",true)):
 		model.rotation.z = -0.10
 		mute_materials(model)

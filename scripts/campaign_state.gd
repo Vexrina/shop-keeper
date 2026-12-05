@@ -7,7 +7,7 @@ const DepartureRules = preload("res://scripts/departure_rules.gd")
 const WORKSHOP_KEYS = ["workstations", "learned_recipes", "manual_draft"]
 const SOCIAL_KEYS = ["characters", "visitor", "visitor_cursor", "craft_reputation", "trade_reputation", "sale_history", "craft_history", "orders_completed", "last_customer_reaction"]
 const SAVE_PATH = "user://shop_keeper_v2.json"
-const PHASES = ["Ремесло и торговля", "Дороги и контракты", "Приближение фронта", "Осада Арброда", "Исход"]
+const PHASES = ["Ремесло и торговля", "Дороги и контракты", "Приближение фронта", "Осада города", "Исход"]
 const RECIPES = [
 	{"id": "sword", "bench_id": "weapon", "category": "weapon", "name": "Меч", "iron": 3, "wood": 1, "power": 6, "price": 48, "hours": 3},
 	{"id": "axe", "bench_id": "weapon", "category": "weapon", "name": "Топор", "iron": 2, "wood": 2, "power": 5, "price": 43, "hours": 2},
@@ -38,6 +38,13 @@ const GOODS = {
 	"medicine": {"name": "лекарств", "amount": 3, "price": 15},
 }
 const SAVE_KEYS = ["hours", "gold", "iron", "wood", "food", "water", "medicine", "salts", "level", "reputation", "residents", "next_id", "next_expedition", "items", "heroes", "groups", "expeditions", "orders", "journal", "completed", "phase", "party_unlocked", "personal_done", "war_start", "zones", "work", "siege_round", "defense", "evacuation", "mayor_safe", "route", "ending", "quest_flags", "rng_seed"]
+const Region = preload("res://scripts/region_slice.gd")
+const Tactical = preload("res://scripts/tactical_rules.gd")
+const Apprentice = preload("res://scripts/apprentice_rules.gd")
+var battle: Dictionary = {}
+var applied_results: Array = []
+var known_places: Array = []
+var production: Dictionary = Apprentice.initial()
 var characters: Dictionary = {}
 var visitor: Dictionary = {}
 var visitor_cursor: int = 0
@@ -101,14 +108,22 @@ func _init() -> void:
 	initialize_group_equipment()
 	new_orders()
 	refresh_customer()
-	record("Открыта лавка в Арброде. Выполняйте заказы: репутация 4 откроет гильдию наёмников.")
+	record("Открыта лавка во дворе. Выполняйте заказы: репутация 4 откроет гильдию наёмников.")
 
 func clock_text() -> String:
 	return "День %d · %02d:00" % [int(hours / 24) + 1, hours % 24]
 
+var trip_reports: Array = []
+var unread_reports := 0
+var reporting_party := ""
+
 func record(message: String) -> String:
 	journal.push_front("%s  /  %s" % [clock_text(), message])
 	journal = journal.slice(0, 100)
+	if reporting_party != "":
+		trip_reports.push_front("%s · %s" % [reporting_party,journal.front()])
+		trip_reports = trip_reports.slice(0,100)
+		unread_reports = mini(unread_reports+1,trip_reports.size())
 	return message
 
 func has_event() -> bool:
@@ -159,11 +174,22 @@ func initialize_group_equipment() -> void:
 func character(id: String) -> Dictionary:
 	return characters.get(id, {})
 
+func occupation(id: String) -> String:
+	if character(id).is_empty() or not character(id).alive: return "dead"
+	if character_on_expedition(id):
+		var trip := expedition_by_id(int(battle.get("trip_id",-1)))
+		return "battle" if not trip.is_empty() and id in expedition_roster(trip) else "expedition"
+	if Apprentice.busy(self,id): return "apprentice"
+	var index := hero_index(id)
+	if index >= 0 and heroes[index].hired: return "party"
+	if visitor.get("character_id","") == id: return "visitor"
+	for group in groups:
+		if id in group.member_ids: return "party"
+	return "free"
+
 func character_available(id: String) -> bool:
-	if character(id).is_empty() or not bool(character(id).alive): return false
-	for hero in heroes:
-		if str(hero.character_id) == id and hero.hired: return false
-	return not character_on_expedition(id)
+	var assignment := occupation(id)
+	return assignment in ["free","visitor"] or (assignment == "party" and hero_index(id) == -1)
 
 func character_on_expedition(id: String) -> bool:
 	for expedition in expeditions:
@@ -231,7 +257,7 @@ func sale_quote(item: Dictionary, as_order: bool = false) -> int:
 		return int(orders[0].reward) + int(item.quality) * 15 if not orders.is_empty() else 0
 	var customer: Dictionary = current_customer()
 	if customer.is_empty(): return 0
-	return mini(int(customer.budget), int(item.price) + reputation)
+	return mini(int(customer.budget), int(item.price) + reputation + Apprentice.premium(self,item))
 
 func new_orders() -> void:
 	var day: int = int(hours / 24)
@@ -239,6 +265,7 @@ func new_orders() -> void:
 	for i in RECIPES.size():
 		if recipe_available(i): kinds.append(i)
 	var kind: int = int(kinds[orders_completed % kinds.size()])
+	if Apprentice.demand_kind(self) >= 0: kind = Apprentice.demand_kind(self)
 	var candidates: Array = characters.keys().filter(func(id): return character_available(str(id)) and kind in character(str(id)).needs)
 	var id: String = str(candidates[orders_completed % candidates.size()]) if not candidates.is_empty() else "vera"
 	orders = [{"name": character(id).name, "character_id": id, "kind": kind, "reward": 66 + reputation, "due": (day + 3) * 24 - 1}]
@@ -263,7 +290,11 @@ func available_items() -> Array:
 	return items.filter(func(item): return int(item.owner) == -1 and str(item.get("owner_id","")) == "")
 
 func item_name(item: Dictionary) -> String:
-	return "%s%s · Q%d%s" % [RECIPES[int(item.kind)].name, " «%s»" % item.trait if item.trait != "" else "", int(item.quality) + 1, " · усиленный" if item.get("processing","standard") == "reinforced" else ""]
+	var finishes: PackedStringArray = []
+	for affix in item.get("affixes",[]):
+		if Apprentice.AFFIXES.has(affix): finishes.append(Apprentice.AFFIXES[affix])
+	var suffix := " · " + ", ".join(finishes) if not finishes.is_empty() else ""
+	return ("%s%s · Q%d%s" % [RECIPES[int(item.kind)].name, " «%s»" % item.trait if item.trait != "" else "", int(item.quality) + 1, " · усиленный" if item.get("processing","standard") == "reinforced" else ""]) + suffix
 
 func item_material(item: Dictionary) -> String:
 	return str(Equipment.MATERIALS.get(str(item.get("material_id","iron")), "Железо"))
@@ -349,6 +380,7 @@ func finish_work(kind: String, data: Dictionary) -> void:
 					items.append(item)
 				item.owner = int(data.hero)
 			sync_legacy_equipment(id)
+			if visitor.get("character_id") == id: refresh_customer()
 			if not orders.is_empty() and str(orders[0].character_id) == str(heroes[int(data.hero)].character_id): new_orders()
 			current_customer()
 			record("%s принят в постоянный отряд." % heroes[int(data.hero)].name)
@@ -376,29 +408,41 @@ func finish_work(kind: String, data: Dictionary) -> void:
 		"wait": record("Отдых завершён. Новости с дорог внесены в летопись.")
 	if orders.is_empty(): new_orders()
 
+func material_cost(kind: int, quality: int, processing: String = "standard") -> Vector2i:
+	var recipe: Dictionary = RECIPES[kind]
+	return Vector2i(int(recipe.iron)*(quality+1) + int(processing == "reinforced"), int(recipe.wood)*(quality+1))
+
+func material_shortage(cost: Vector2i) -> String:
+	var parts := PackedStringArray()
+	if iron < cost.x: parts.append("железо ×%d" % (cost.x-iron))
+	if wood < cost.y: parts.append("дерево ×%d" % (cost.y-wood))
+	return "" if parts.is_empty() else "Не хватает: " + ", ".join(parts)
+
 func craft_reason(kind: int, quality: int, processing: String = "standard") -> String:
 	if not can_act(): return blocked_reason()
+	if Apprentice.bench_reserved(self,"armor" if kind == 3 else "weapon"): return "Верстак занят учеником."
 	if not recipe_available(kind) or quality < 0 or quality >= level: return "Рецепт или качество недоступны."
 	if processing not in ["standard","reinforced"]: return "Неизвестная обработка."
-	var recipe: Dictionary = RECIPES[kind]
-	var multiplier: int = quality + 1
-	if iron < int(recipe.iron) * multiplier + (1 if processing == "reinforced" else 0) or wood < int(recipe.wood) * multiplier: return "Не хватает материалов. Закупите их в городе."
-	return ""
+	return material_shortage(material_cost(kind,quality,processing))
 
 func craft(kind: int, quality: int, processing: String = "standard") -> String:
 	var reason: String = craft_reason(kind,quality,processing)
 	if reason != "": return reason
 	var recipe: Dictionary = RECIPES[kind]
-	iron -= int(recipe.iron) * (quality+1) + (1 if processing == "reinforced" else 0)
-	wood -= int(recipe.wood) * (quality+1)
+	var cost := material_cost(kind,quality,processing)
+	iron -= cost.x
+	wood -= cost.y
 	manual_draft = {}
 	return begin_work("craft", int(recipe.hours) + quality, {"kind": kind, "quality": quality,"processing":processing})
+
+func goods_price(resource: String) -> int:
+	return int(GOODS[resource].price) + (5 if phase >= 2 else 0)
 
 func buy(resource: String) -> String:
 	if not can_act(): return blocked_reason()
 	if not GOODS.has(resource): return "Неизвестный товар."
 	var goods: Dictionary = GOODS[resource]
-	var price: int = int(goods.price) + (5 if phase >= 2 else 0)
+	var price: int = goods_price(resource)
 	if gold < price: return "Недостаточно золота."
 	gold -= price
 	return begin_work("buy", 1, {"resource": resource, "amount": goods.amount})
@@ -449,6 +493,7 @@ func recruit_reason(index: int) -> String:
 	if not can_act(): return blocked_reason()
 	if index < 0 or index >= heroes.size() or not party_unlocked: return "Найм недоступен: откройте свой отряд."
 	var hero: Dictionary = heroes[index]
+	if Apprentice.busy(self,str(hero.character_id)): return "Занят у верстака."
 	if hero.hired: return "Уже в вашем отряде."
 	if not hero.alive: return "Персонаж погиб."
 	if character_on_expedition(str(hero.character_id)) or not own_expedition().is_empty(): return "Дождитесь возвращения своего отряда."
@@ -545,6 +590,8 @@ func equip(index: int, id: int) -> String:
 func character_status(id: String) -> String:
 	if character(id).is_empty(): return "Неизвестный персонаж"
 	if not character(id).alive: return "Погиб"
+	if occupation(id) == "apprentice": return "У верстака"
+	if occupation(id) == "battle": return "В бою"
 	if character_on_expedition(id): return "В походе"
 	var index: int = hero_index(id)
 	if index >= 0 and heroes[index].hired: return "В своём отряде"
@@ -634,9 +681,10 @@ func control_level(expedition: Dictionary) -> int:
 func departure_reason(zone_index: int, group_index: int = -1, rations: int = 8, drinks: int = 8, meds: int = 1, purpose: String = "gather") -> String:
 	return DepartureRules.reason(self,zone_index,group_index,rations,drinks,meds,purpose)
 
-func depart(zone_index: int, group_index: int = -1, rations: int = 8, drinks: int = 8, meds: int = 1, purpose: String = "gather") -> String:
+func depart(zone_index: int, group_index: int = -1, rations: int = 8, drinks: int = 8, meds: int = 1, purpose: String = "gather", road_id: String = "") -> String:
 	var reason: String = departure_reason(zone_index,group_index,rations,drinks,meds,purpose)
 	if reason != "": return reason
+	if road_id != "" and (road_id not in Region.ROAD_IDS or zone_index != 0 or purpose != "gather"): return "Дорога недоступна."
 	var fee: int = int(groups[group_index].fee) if group_index >= 0 else 0
 	gold -= fee
 	food -= rations
@@ -644,10 +692,32 @@ func depart(zone_index: int, group_index: int = -1, rations: int = 8, drinks: in
 	medicine -= meds
 	var expedition: Dictionary = {"id": next_expedition, "group": group_index, "zone": zone_index, "purpose": purpose, "food": rations, "water": drinks, "medicine": meds, "iron": 0, "wood": 0, "salts": 0, "gold": 0, "capacity": 32, "elapsed": 0, "hunger": 0, "thirst": 0, "step": 0, "next_event": 3, "returning": false, "return_left": 0, "event": {}, "success": false, "finished": false}
 	expedition.roster_ids = (alive_party().map(func(index): return str(heroes[index].character_id)) if group_index == -1 else groups[group_index].member_ids.filter(func(id): return character(str(id)).alive)).duplicate()
+	if road_id != "":
+		expedition.road_id = road_id
+		expedition.region_id = Region.REGION_ID
+		expedition.next_event = Region.road(road_id).interval
 	expeditions.append(expedition)
+	if visitor.get("character_id","") in expedition.roster_ids: refresh_customer()
 	next_expedition += 1
 	record("%s отправляется: %s. Припасы и добыча делят 32 места." % [expedition_name(expedition), ZONES[zone_index].name])
-	return begin_work("wait", 1)
+	var result := begin_work("wait", 1)
+	if expedition.finished or has_event(): return result
+	return "%s в пути. %s." % [expedition_name(expedition),trip_status(expedition)]
+
+func trip_hours(expedition: Dictionary) -> int:
+	if not expedition.event.is_empty(): return 0
+	return int(expedition.return_left) if expedition.returning else int(expedition.next_event)
+
+func trip_status(expedition: Dictionary) -> String:
+	if not expedition.event.is_empty(): return "Требуется решение: %s" % expedition.event.title
+	if expedition.returning: return "До возвращения %d ч." % trip_hours(expedition)
+	return "До встречи %d ч." % trip_hours(expedition)
+
+func next_expedition_report() -> Dictionary:
+	var nearest := {}
+	for expedition in expeditions:
+		if nearest.is_empty() or trip_hours(expedition) < trip_hours(nearest): nearest = expedition
+	return nearest
 
 func expedition_name(expedition: Dictionary) -> String:
 	return "Свой отряд" if int(expedition.group) == -1 else str(groups[int(expedition.group)].name)
@@ -658,14 +728,18 @@ func wait_hours(duration: int) -> String:
 	return begin_work("wait", duration)
 
 func advance_hour() -> void:
+	if not battle.is_empty(): return
 	hours += 1
+	Apprentice.tick(self)
 	repair_orders()
 	if not orders.is_empty() and hours > int(orders[0].due):
 		reputation = maxi(0, reputation - 2)
 		record("Заказ просрочен. Репутация −2.")
 		new_orders()
 	for expedition in expeditions.duplicate():
+		reporting_party = expedition_name(expedition)
 		tick_expedition(expedition)
+		reporting_party = ""
 	expeditions = expeditions.filter(func(value): return not value.finished)
 	if phase == 2: update_front()
 
@@ -703,7 +777,10 @@ func generate_event(expedition: Dictionary) -> void:
 	var zone: Dictionary = ZONES[int(expedition.zone)]
 	var last: bool = int(expedition.step) >= int(zone.events) - 1
 	var event: Dictionary
-	if last:
+	if expedition.has("road_id"):
+		event = Region.event(expedition,int(zone.power))
+		if event.place_id not in known_places: known_places.append(event.place_id)
+	elif last:
 		var enemy: int = int(zone.power) + (4 if expedition.purpose in ["defend", "reclaim"] else 0)
 		event = {"kind": "battle", "title": "Засада культистов", "body": "Впереди вооружённые последователи древнего бога. Поражение может стоить герою жизни и снаряжения.", "enemy": enemy}
 		if expedition.purpose == "personal":
@@ -719,6 +796,8 @@ func generate_event(expedition: Dictionary) -> void:
 			event = {"kind": "well", "title": "Колодец у тракта", "body": "Смотритель предлагает 4 еды и 4 воды за 10 золота. Пополнение возможно только здесь, у точки интереса."}
 		else:
 			event = {"kind": "spirit", "title": "Шёпот у старого дерева", "body": "Редкий лесной дух указывает на свёрток с лекарствами. Принести дар: 1 еда за 2 лекарства, или пройти мимо."}
+	expedition.encounter_seq = int(expedition.get("encounter_seq",int(expedition.step) - 1)) + 1
+	event.encounter_id = "trip/%d/%d" % [expedition.id,expedition.encounter_seq]
 	expedition.event = event
 	var required_control: int = 3 if event.kind == "battle" else 2
 	if control_level(expedition) < required_control:
@@ -727,8 +806,11 @@ func generate_event(expedition: Dictionary) -> void:
 			choice = "careful" if expedition_power(expedition) >= int(ceil(float(event.enemy) * 0.8)) else "return"
 		elif event.kind == "cart": choice = "salvage"
 		elif event.kind == "well" and (int(expedition.food) < 3 or int(expedition.water) < 3) and gold >= 10 and capacity_used(expedition) <= 24: choice = "refill"
+		expedition.last_auto_event = str(event.title)
 		record("%s принимает решение самостоятельно: %s." % [expedition_name(expedition), event.title])
 		resolve_event(int(expedition.id), choice, true)
+		var decisions := {"pass":"прошли мимо", "salvage":"забрали материалы", "refill":"пополнили запасы", "careful":"провели осторожный бой", "return":"развернулись домой"}
+		record("«%s»: %s." % [event.title,decisions[choice]])
 	else:
 		record("Донесение от %s: %s. Время остановлено." % [expedition_name(expedition), event.title])
 
@@ -744,6 +826,8 @@ func resolve_event(id: int, choice: String, autonomous: bool = false) -> String:
 	var event: Dictionary = expedition.event
 	var level_required: int = 3 if event.kind == "battle" else 2
 	if not autonomous and control_level(expedition) < level_required: return "Группа пока принимает такие решения сама."
+	if not battle.is_empty(): return "Сначала завершите бой."
+	if choice == "tactical" and event.kind == "battle" and not autonomous: return begin_battle(expedition)
 	if choice == "return":
 		expedition.event = {}
 		start_return(expedition)
@@ -778,8 +862,9 @@ func resolve_event(id: int, choice: String, autonomous: bool = false) -> String:
 				expedition.gold = int(int(expedition.gold) / 2)
 		"cart":
 			if choice == "salvage":
-				add_cargo(expedition, "iron", 3)
-				add_cargo(expedition, "wood", 2 + class_count(expedition,"scout"))
+				var loot: Dictionary = event.get("loot",{"iron":3,"wood":2})
+				for resource in loot: add_cargo(expedition,resource,int(loot[resource]))
+				add_cargo(expedition,"wood",class_count(expedition,"scout"))
 				if class_count(expedition,"scout") > 0: record("Следопыт нашёл дополнительное дерево в повозке.")
 			elif choice == "help":
 				if int(expedition.food) < 1: return "Для помощи нужна 1 еда."
@@ -808,9 +893,43 @@ func resolve_event(id: int, choice: String, autonomous: bool = false) -> String:
 		return record("Поход завершился гибелью группы. Груз потерян.")
 	expedition.event = {}
 	expedition.step = int(expedition.step) + 1
-	expedition.next_event = 3
+	expedition.next_event = Region.road(expedition.road_id).interval if expedition.has("road_id") else 3
 	if event.kind == "battle": start_return(expedition)
 	return record("%s: событие «%s» завершено. Можно изменить цель и груз перед продолжением." % [expedition_name(expedition), event.title])
+
+func begin_battle(trip: Dictionary) -> String:
+	if not battle.is_empty() or control_level(trip) < 3 or trip.event.get("kind") != "battle": return "Бой недоступен."
+	if int(trip.group) >= 0 and (expedition_power(trip) < int(trip.event.enemy) or int(trip.hunger) + int(trip.thirst) > 0): return "Группа отказалась от опасного приказа."
+	var members: Array = []
+	for id in expedition_roster(trip):
+		var person := character(id).duplicate(true)
+		if person.alive:
+			person.hp = int(person.get("hp",12))
+			person.equipment_items = equipment_items(id).duplicate(true)
+			members.append(person)
+	var encounter: String = trip.event.get("encounter_id","trip/%d/%d" % [trip.id,trip.step])
+	battle = Tactical.start({"encounter_id":encounter,"control":"player","members":members,"enemy":trip.event.enemy})
+	battle.trip_id = trip.id
+	return "Бой начался."
+
+func finish_battle(result: Dictionary) -> String:
+	if battle.is_empty() or result.is_empty() or result != Tactical.result(battle): return "Нет результата боя."
+	var trip := expedition_by_id(int(battle.trip_id))
+	if trip.is_empty() or result.result_id in applied_results: return "Результат уже учтён."
+	applied_results.append(result.result_id)
+	for id in result.health: character(id).hp = result.health[id]
+	for id in result.losses: kill_member(trip,"ран в бою",id)
+	for resource in result.costs: trip[resource] = maxi(0,int(trip[resource])-int(result.costs[resource]))
+	for resource in result.rewards:
+		if resource == "gold": trip.gold = int(trip.gold) + int(result.rewards.gold)
+		else: add_cargo(trip,resource,int(result.rewards[resource]))
+	trip.success = result.outcome == "victory"
+	if trip.success: award_weapons(trip)
+	battle = {}
+	start_return(trip)
+	if trip.finished: expeditions.erase(trip)
+	for hour in int(result.hours): advance_hour()
+	return record("Бой окончен. " + ("Отряд победил." if trip.success else "Отряд отступил или погиб."))
 
 func award_weapons(expedition: Dictionary) -> void:
 	if int(expedition.group) != -1: return
@@ -825,10 +944,10 @@ func award_weapons(expedition: Dictionary) -> void:
 			item.trait = zone.trait
 			item.price = int(item.price) + 15
 
-func kill_member(expedition: Dictionary, cause: String) -> void:
+func kill_member(expedition: Dictionary, cause: String, victim: String = "") -> void:
 	var living: Array = expedition_roster(expedition).filter(func(id): return character(str(id)).alive)
 	if not living.is_empty():
-		var id: String = str(living.back())
+		var id: String = victim if victim in living else str(living.back())
 		character(id).alive = false
 		for item in equipment_items(id): items.erase(item)
 		character(id).equipment = {"weapon":-1,"offhand":-1}
@@ -848,7 +967,7 @@ func kill_member(expedition: Dictionary, cause: String) -> void:
 func start_return(expedition: Dictionary) -> void:
 	expedition.returning = true
 	expedition.event = {}
-	expedition.return_left = maxi(2, int(ZONES[int(expedition.zone)].hours) / 2)
+	expedition.return_left = Region.road(expedition.road_id).return_hours if expedition.has("road_id") else maxi(2, int(ZONES[int(expedition.zone)].hours) / 2)
 
 func return_to_city(expedition: Dictionary) -> void:
 	for key in ["food", "water", "medicine", "iron", "wood", "salts", "gold"]:
@@ -878,6 +997,7 @@ func return_to_city(expedition: Dictionary) -> void:
 
 func return_early(id: int) -> String:
 	var expedition: Dictionary = expedition_by_id(id)
+	if not battle.is_empty(): return "Сначала завершите бой."
 	if expedition.is_empty() or expedition.returning: return "Отряд уже возвращается или недоступен."
 	if control_level(expedition) < 1: return "Для изменения маршрута нужно доверие 2."
 	start_return(expedition)
@@ -890,6 +1010,8 @@ func retarget(id: int, target: int) -> String:
 	if target < 0 or target >= zones.size() or zones[target].control != "friendly": return "Зона недоступна."
 	if expedition.purpose != "gather": return "Для смены цели сначала завершите специальное поручение."
 	if target == int(expedition.zone): return "Отряд уже идёт в эту зону."
+	expedition.erase("road_id")
+	expedition.erase("region_id")
 	expedition.zone = target
 	expedition.step = 0
 	expedition.next_event = 3
@@ -941,7 +1063,7 @@ func update_front() -> void:
 	if all_lost or age >= 144:
 		phase = 3
 		for expedition in expeditions: start_return(expedition)
-		record("Осада Арброда. Дальние походы прекращены, отряды отозваны. Мэр просит помочь страже и подготовить эвакуацию.")
+		record("Осада города. Дальние походы прекращены, отряды отозваны. Мэр просит помочь страже и подготовить эвакуацию.")
 
 func supply_zone(index: int) -> String:
 	if not can_act(): return blocked_reason()
@@ -1031,11 +1153,13 @@ func escape(chosen_route: String) -> String:
 	gold = carried_gold
 	hours += 6
 	phase = 4
-	record("Арброд пал. %s: спасено %d жителей. %s Впереди новая дорога." % [ending.route, saved, "Мэр с вами." if mayor_safe else "Мэр остался в захваченном городе."])
+	record("Город пал. %s: спасено %d жителей. %s Впереди новая дорога." % [ending.route, saved, "Мэр с вами." if mayor_safe else "Мэр остался в захваченном городе."])
 	return "Кампания завершена. Итоги исхода сохранены в летописи."
 
 func export_data() -> Dictionary:
-	var data: Dictionary = {"version": 5}
+	var data: Dictionary = {"version":6,"production":production,"known_places":known_places,"battle":battle,"applied_results":applied_results}
+	data.trip_reports = trip_reports
+	data.unread_reports = unread_reports
 	data.spatial_state = spatial_state
 	for key in SAVE_KEYS + SOCIAL_KEYS + WORKSHOP_KEYS: data[key] = get(key)
 	return data.duplicate(true)
@@ -1074,6 +1198,28 @@ func upgrade_equipment_data(version: int) -> void:
 	if work.get("kind", "") == "sell" and work.data.has("item"):
 		Equipment.normalize(work.data.item,RECIPES)
 
+func valid_slice_save(data: Dictionary) -> bool:
+	if not Apprentice.valid_assignment(data): return false
+	for place in data.known_places:
+		if not Region.PLACES.has(place): return false
+	var seen: Dictionary = {}
+	for result_id in data.applied_results:
+		if not result_id is String or seen.has(result_id): return false
+		seen[result_id] = true
+	var ids: Array = []
+	var active_trip: Dictionary = {}
+	for trip in data.expeditions:
+		if trip.id in ids or int(trip.id) >= int(data.next_expedition): return false
+		ids.append(trip.id)
+		if trip.has("road_id") and (trip.road_id not in Region.ROAD_IDS or trip.get("region_id") != Region.REGION_ID or int(trip.zone) != 0): return false
+		if int(trip.id) == int(data.battle.get("trip_id",-1)): active_trip = trip
+	if data.battle.is_empty(): return true
+	if active_trip.is_empty() or active_trip.event.get("kind") != "battle": return false
+	var encounter := "trip/%d/%d" % [active_trip.id,active_trip.get("encounter_seq",active_trip.step)]
+	if seen.has(encounter) or active_trip.event.get("encounter_id",encounter) != encounter: return false
+	if int(active_trip.group) >= 0 and int(data.groups[int(active_trip.group)].trust) < 6: return false
+	return Tactical.valid(data.battle,active_trip,data.characters,data.items)
+
 func import_data(data: Dictionary) -> bool:
 	data = data.duplicate(true)
 	if data.has("spatial_state") and not data.spatial_state is Dictionary: return false
@@ -1086,7 +1232,10 @@ func import_data(data: Dictionary) -> bool:
 			if not (coordinate is float or coordinate is int) or not is_finite(float(coordinate)): return false
 		for angle in [pose.get("yaw",0),pose.get("pitch",0)]:
 			if not (angle is float or angle is int) or not is_finite(float(angle)): return false
-	if int(data.get("version", 0)) not in [2, 3, 4, 5]: return false
+	if int(data.get("version", 0)) not in [2, 3, 4, 5, 6]: return false
+	if int(data.version) == 6:
+		if not Apprentice.valid(data.get("production")): return false
+		if not data.get("battle") is Dictionary or not data.get("known_places") is Array or not data.get("applied_results") is Array: return false
 	if int(data.version) >= 4:
 		for key in WORKSHOP_KEYS:
 			if not data.has(key) or typeof(data[key]) != typeof(get(key)): return false
@@ -1182,6 +1331,20 @@ func import_data(data: Dictionary) -> bool:
 				expedition_people[str(id)] = true
 			for id in allowed:
 				if bool(data.characters[str(id)].alive) and str(id) not in expedition.roster_ids: return false
+	if int(data.version) == 6 and not valid_slice_save(data): return false
+	var reports = data.get("trip_reports",[])
+	if not reports is Array or not reports.all(func(entry): return entry is String): return false
+	trip_reports = reports.slice(0,100)
+	if not data.has("trip_reports"):
+		for entry in data.journal:
+			var line := str(entry)
+			if ["Донесение от ","принимает решение самостоятельно","Автобой: ","вернулся:","вернулся без выполнения","Поход завершился"].any(func(fragment): return fragment in line):
+				trip_reports.append(line)
+	unread_reports = clampi(int(data.get("unread_reports",trip_reports.size())),0,trip_reports.size())
+	production = data.get("production",Apprentice.initial()) if int(data.version) == 6 else Apprentice.initial()
+	battle = data.get("battle",{}) if int(data.version) == 6 else {}
+	known_places = data.get("known_places",[]) if int(data.version) == 6 else []
+	applied_results = data.get("applied_results",[]) if int(data.version) == 6 else []
 	for key in SAVE_KEYS:
 		if get(key) is int: set(key, int(data[key]))
 		else: set(key, data[key])
@@ -1222,7 +1385,7 @@ func import_data(data: Dictionary) -> bool:
 		if not item.has("recipe_id"): item.recipe_id = RECIPES[int(item.kind)].id
 		if not item.has("processing"): item.processing = "standard"
 	upgrade_equipment_data(int(data.version))
-	if visitor.is_empty(): refresh_customer()
+	if visitor.is_empty() or not character_available(str(visitor.get("character_id",""))): refresh_customer()
 	repair_orders()
 	spatial_state = data.get("spatial_state",{}).duplicate(true)
 	return true

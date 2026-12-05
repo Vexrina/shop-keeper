@@ -103,6 +103,13 @@ func fit_model(item: Dictionary, target: Rect2, part: int = -1, ghost: bool = fa
 	container.scale = Vector3.ONE * scale_factor
 	container.position = Vector3((target.get_center().x-640)/100.0,(360-target.get_center().y)/100.0,0) - bounds.get_center()*scale_factor
 
+func axe_strike(index: int, bench) -> Vector2:
+	sync(bench)
+	var model: Node3D = pieces.get_node("Workpiece").get_child(0)
+	# Points on the broad face, expressed in the axe mesh's local coordinates.
+	var marks := [Vector3(0.23,0.34,0), Vector3(0.15,0.43,0), Vector3(0.24,0.52,0)]
+	return get_camera_3d().unproject_position(model.to_global(marks[index]))
+
 func sync(bench) -> void:
 	if not world: return
 	var next_signature: String = JSON.stringify([bench.kind,bench.quality,bench.processing,bench.stage,bench.placed])

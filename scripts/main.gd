@@ -12,6 +12,7 @@ const GOLD = Color("d5b375")
 var game = State.new()
 var scene: String = "workshop"
 var modal: String = ""
+var overview_return: String = ""
 var section: int = 0
 var selected_contract_group: int = -1
 var roster_mode: String = "own"
@@ -20,7 +21,7 @@ var pointer := Vector2.ZERO
 var drag_item: int = -1
 var selected_item: int = -1
 var save_enabled: bool = true
-var message: String = "Арброд. Утро в новой мастерской. Осмотритесь и подойдите к верстаку."
+var message: String = "Утро в новой мастерской. Осмотритесь и подойдите к верстаку."
 var message_time: float = 12.0
 var animation_time: float = 0.0
 var bench: Control
@@ -36,6 +37,8 @@ func _ready() -> void:
 	if game.has_event(): modal = "ledger"; section = 5
 	elif game.phase == 4: modal = "ledger"; section = 0
 	world_view = ShopWorld.new()
+	world_view.customer_arrived.connect(func():
+		if modal == "customer": refresh.call_deferred())
 	add_child(world_view)
 	sound = AudioStreamPlayer.new()
 	sound.volume_db = -16
@@ -107,6 +110,7 @@ func act(result: String) -> void:
 	message_time = 10
 	store_spatial_state()
 	if save_enabled and not game.save_game(): message += " Не удалось записать сохранение."
+	if modal == "battle" and game.battle.is_empty(): modal = "ledger"; section = 5
 	if game.has_event():
 		modal = "ledger"
 		section = 5
@@ -121,8 +125,11 @@ func trigger(id: String) -> void:
 			if game.recipe_available(3):
 				navigate_room("bench")
 				bench.reset_recipe(3)
-		"bench","workshop","shop": navigate_room(id)
-		"inventory","orders","customer","upgrade":
+		"bench":
+			if State.Apprentice.bench_reserved(game,"weapon"): modal = "upgrade"; refresh()
+			else: navigate_room(id)
+		"workshop","shop": navigate_room(id)
+		"inventory","orders","customer","upgrade","ironworks","timberyard","bakery":
 			modal = id
 			play_sound("page")
 			refresh()
@@ -143,6 +150,7 @@ func refresh() -> void:
 	if bench and is_instance_valid(bench): bench.visible = scene == "bench" and modal == ""
 	if scene == "bench" and (not bench or not is_instance_valid(bench)):
 		bench = Bench.new()
+		bench.campaign = game
 		bench.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		bench.max_quality = game.level
 		bench.available_recipes = game.available_recipes()
@@ -159,9 +167,21 @@ func refresh() -> void:
 	world_view.show_location(scene,game)
 	management_toolbar()
 	stock_previews()
-	if modal != "": show_modal()
+	if not game.battle.is_empty():
+		modal = "battle"
+		var board := preload("res://scripts/tactical_board.gd").new()
+		board.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		board.bind(game.battle)
+		board.changed.connect(save_battle)
+		board.save_requested.connect(save_battle)
+		board.finished.connect(func(result): act(game.finish_battle(result)))
+		add_child(board)
+	elif modal != "": show_modal()
 	sync_walk_input()
 	queue_redraw()
+
+func save_battle() -> void:
+	if save_enabled and game.battle.get("outcome","") == "": game.save_game()
 
 func finish_craft(kind: int, quality: int) -> void:
 	var reason: String = game.craft_reason(kind,quality,bench.processing)
@@ -187,6 +207,7 @@ func management_toolbar() -> void:
 	var body := VBoxContainer.new()
 	panel.add_child(body)
 	label(body,"Лавка · управление приостановлено",20)
+	button(body,"Заказы и склад · J",toggle_overview)
 	button(body,"Продолжить · Esc",func(): input_paused = false; refresh())
 
 func stock_previews() -> void:
@@ -272,14 +293,14 @@ func show_modal() -> void:
 	panel.add_child(box)
 	var header := HBoxContainer.new()
 	box.add_child(header)
-	var titles: Dictionary = {"inventory":"Склад изделий", "orders":"Заказы горожан", "customer":"У прилавка", "upgrade":"Мастерство кузнеца", "inspect":"Осмотр предмета", "ledger":["Письма и поручения","","","Городские дела","Люди и снаряжение","Карта походов и донесения","Летопись"][section]}
+	var titles: Dictionary = {"overview":"Заказы и склад", "bakery":"Пекарня", "ironworks":"Дом железоторговца", "timberyard":"Дом лесоторговца", "inventory":"Склад изделий", "orders":"Заказы горожан", "customer":"У прилавка", "upgrade":"Мастерство кузнеца", "inspect":"Осмотр предмета", "ledger":["Письма и поручения","","","Городские дела","Люди и снаряжение","Карта походов и донесения","Летопись"][section]}
 	label(header,titles.get(modal,"Записи"),24)
-	button(header,"Закрыть  ×",func(): modal = ""; refresh())
+	button(header,"Закрыть  ×",close_modal)
 	var body := VBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation",12)
-	if modal in ["upgrade","customer","orders","inspect"]:
+	if modal in ["upgrade","customer","orders","inspect","overview"]:
 		var scroll := ScrollContainer.new()
 		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		box.add_child(scroll)
@@ -313,14 +334,112 @@ func show_modal() -> void:
 					bench = null
 				scene = "workshop"
 				modal = ""
-				act("Открыта новая мастерская в Арброде."))
+				act("Открыта новая мастерская во дворе."))
 			body.add_child(book)
 			if section == 0: button(body,"Открыть летопись",func(): open_ledger(6))
+		"ironworks","timberyard","bakery":
+			var resource: String = {"ironworks":"iron","timberyard":"wood","bakery":"food"}[modal]
+			var goods: Dictionary = State.GOODS[resource]
+			var price: int = game.goods_price(resource)
+			label(body,"В кошельке: %d золота · На складе: %d %s" % [game.gold,game.get(resource),goods.name])
+			button(body,"Купить %d %s · %d золота · 1 ч" % [goods.amount,goods.name,price],func(): act(game.buy(resource)),not game.can_act() or game.gold < price)
+		"overview": overview_panel(body)
 		"inventory": inventory_panel(body)
 		"orders": order_panel(body)
 		"customer": customer_panel(body)
-		"upgrade": upgrade_panel(body)
+		"upgrade":
+			upgrade_panel(body)
+			preload("res://scripts/apprentice_panel.gd").populate(body,game,func(): act(str(game.journal.front())))
 		"inspect": inspect_panel(body)
+
+func close_modal() -> void:
+	modal = overview_return if modal == "overview" else ""
+	overview_return = ""
+	refresh()
+
+func toggle_overview() -> void:
+	if modal == "overview":
+		close_modal()
+		return
+	overview_return = modal
+	modal = "overview"
+	refresh()
+
+const MATERIAL_NAMES = {"iron":"Железо","wood":"Дерево","food":"Еда","water":"Вода","medicine":"Лекарства","salts":"Соли"}
+
+func item_grid(parent: Node) -> HFlowContainer:
+	var grid := HFlowContainer.new()
+	grid.add_theme_constant_override("h_separation",8)
+	grid.add_theme_constant_override("v_separation",8)
+	parent.add_child(grid)
+	return grid
+
+func inventory_slot(grid: Control, title: String, amount: String, material_id: String, kind: int = -1, missing: bool = false) -> void:
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("f3dfb9")
+	style.border_color = Color("a64730") if missing else Color("ad9064")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(4)
+	panel.add_theme_stylebox_override("panel",style)
+	panel.custom_minimum_size.x = 142
+	grid.add_child(panel)
+	var box := VBoxContainer.new()
+	panel.add_child(box)
+	var icon: Control
+	if kind >= 0:
+		var weapon := preload("res://scripts/weapon_art.gd").new()
+		weapon.kind = kind
+		icon = weapon
+	else:
+		var picture := TextureRect.new()
+		picture.texture = load("res://assets/art/materials/%s.svg" % material_id)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon = picture
+	icon.custom_minimum_size = Vector2(114,48)
+	box.add_child(icon)
+	label(box,title,15).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label(box,amount,15,Color("903d2b") if missing else INK).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+func material_grid(body: Node) -> void:
+	var grid := item_grid(body)
+	for key in MATERIAL_NAMES:
+		inventory_slot(grid,MATERIAL_NAMES[key],"×%d" % game.get(key),key)
+
+func overview_panel(body: Node) -> void:
+	var stock: Array = game.available_items()
+	label(body,"Текущие заказы",22)
+	if game.orders.is_empty(): label(body,"Сейчас заказов нет.",16)
+	for order in game.orders:
+		var kind := int(order.kind)
+		var count := stock.filter(func(item): return int(item.kind) == kind).size()
+		label(body,"%s · Награда от %d золота · Осталось %d ч." % [order.name,order.reward,maxi(0,int(order.due)-game.hours)],17)
+		var grid := item_grid(body)
+		inventory_slot(grid,State.RECIPES[kind].name,"На складе %d / нужен 1" % count,"",kind,count == 0)
+		if count == 0:
+			var cost: Vector2i = game.material_cost(kind,0)
+			for key in ["iron","wood"]:
+				var need := cost.x if key == "iron" else cost.y
+				var have: int = game.get(key)
+				var amount := "Есть %d / нужно %d" % [have,need]
+				if have < need: amount += "\nНе хватает %d" % (need-have)
+				inventory_slot(grid,MATERIAL_NAMES[key]+" · Q1",amount,key,-1,have < need)
+		else: label(body,"Можно передать готовое изделие.",16)
+	label(body,"Материалы и припасы",22)
+	material_grid(body)
+	for category in ["weapon","armor"]:
+		label(body,"Оружие на складе" if category == "weapon" else "Броня на складе",22)
+		var counts := {}
+		var kinds := {}
+		for item in stock:
+			if State.RECIPES[int(item.kind)].category == category:
+				var title: String = game.item_name(item)
+				kinds[title] = int(item.kind)
+				counts[title] = int(counts.get(title,0)) + 1
+		if counts.is_empty(): label(body,"Пока нет.",16)
+		var grid := item_grid(body)
+		for title in counts: inventory_slot(grid,title,"×%d" % counts[title],"",kinds[title])
 
 func inventory_panel(body: Node) -> void:
 	label(body,"Железо %d · Дерево %d · Еда %d · Вода %d · Лекарства %d · Соли %d" % [game.iron,game.wood,game.food,game.water,game.medicine,game.salts],16)
@@ -352,16 +471,27 @@ func order_panel(body: Node) -> void:
 	var order: Dictionary = game.orders[0]
 	label(body,order.name,23)
 	label(body,"Требуется: %s" % State.RECIPES[int(order.kind)].name,25)
+	var matching := []
+	for item in game.available_items():
+		if int(item.kind) == int(order.kind): matching.append(item)
+	if matching.is_empty():
+		var cost: Vector2i = game.material_cost(int(order.kind),0)
+		label(body,"На складе нет изделия. Для обычного Q1 (есть / нужно): железо %d / %d, дерево %d / %d." % [game.iron,cost.x,game.wood,cost.y],16)
+		var shortage: String = game.material_shortage(cost)
+		label(body,shortage if shortage != "" else "Материалов достаточно.",16)
 	var art := ModelPreview.new()
 	art.item = {"kind":int(order.kind),"type_id":State.RECIPES[int(order.kind)].id,"visual_variant":"standard"}
 	art.custom_minimum_size = Vector2(0,135)
 	body.add_child(art)
 	label(body,"Награда от %d золота · +2 репутации · Срок: ещё %d ч." % [order.reward, maxi(0,int(order.due)-game.hours)],17)
 	button(body,"Вернуться в лавку",func(): modal = ""; refresh())
-	for item in game.available_items().slice(0,3):
-		if int(item.kind) == int(order.kind): button(body,"Передать %s · 1 ч" % game.item_name(item),func(): sell_item(int(item.id),true),not game.can_act())
+	for item in matching:
+		button(body,"Передать %s · 1 ч" % game.item_name(item),func(): sell_item(int(item.id),true),not game.can_act())
 
 func customer_panel(body: Node) -> void:
+	if is_instance_valid(world_view.resident) and world_view.resident.get_meta("route_progress",0.0) < world_view.VISITOR_ROUTE.size()-1:
+		label(body,"Посетитель идёт к прилавку.",20)
+		return
 	var customer: Dictionary = game.current_customer()
 	if customer.is_empty():
 		label(body,"Сейчас у прилавка никого нет. Доступные жители вернутся после отдыха.",20)
@@ -417,17 +547,24 @@ func upgrade_panel(body: Node) -> void:
 func sell_item(id: int, as_order: bool = false) -> void:
 	var result: String = game.sell(id,as_order)
 	play_sound("done")
-	modal = "customer"
+	modal = "orders" if as_order else ""
 	act(result)
 
 func _input(event: InputEvent) -> void:
-	if not world_view: return
+	if not world_view or not game.battle.is_empty(): return
 	if event is InputEventMouseMotion and world_view.walk_active:
 		world_view.player.look(event.relative)
 		return
 	if not event is InputEventKey or not event.pressed or event.echo: return
-	if event.keycode == KEY_ESCAPE:
-		if modal != "": modal = ""; refresh()
+	if (event.physical_keycode == KEY_P or event.keycode == KEY_P) and (not game.expeditions.is_empty() or not game.trip_reports.is_empty()) and modal == "":
+		open_ledger(5)
+		get_viewport().set_input_as_handled()
+		return
+	if event.physical_keycode == KEY_J or event.keycode == KEY_J:
+		toggle_overview()
+		get_viewport().set_input_as_handled()
+	elif event.keycode == KEY_ESCAPE:
+		if modal != "": close_modal()
 		elif scene in ["bench","map"]: navigate_room(return_location)
 		else: input_paused = not input_paused; refresh()
 		get_viewport().set_input_as_handled()
@@ -473,17 +610,26 @@ func _draw() -> void:
 	plaque(Rect2(18,16,260,62))
 	caption("УГОЛЬ И СЛАВА",Vector2(35,44),22,GOLD)
 	var locations: Dictionary = {"workshop":"Лавка и двор", "shop":"Лавка и двор", "bench":"Работа у верстака", "map":"Окрестные дороги"}
-	caption(locations.get(scene,"Арброд"),Vector2(35,65),14)
+	caption(locations.get(scene,"Город"),Vector2(35,65),14)
 	plaque(Rect2(818,16,444,50))
 	caption("%s    ·    %d золота    ·    Реп. %d" % [game.clock_text(),game.gold,game.reputation],Vector2(835,47),16)
+	if modal == "" and game.unread_reports > 0:
+		plaque(Rect2(818,70,444,62))
+		caption("Новое донесение · P — прочитать",Vector2(835,94),16,GOLD)
+		caption(str(game.trip_reports.front()).left(48),Vector2(835,118),15)
+	elif modal == "" and not game.expeditions.is_empty():
+		var trip: Dictionary = game.next_expedition_report()
+		plaque(Rect2(818,70,444,62))
+		caption("P · Походы   |   " + game.expedition_name(trip),Vector2(835,94),16,GOLD)
+		caption(game.trip_status(trip),Vector2(835,118),16)
 	if world_view.is_walking():
 		if modal == "" and not input_paused:
 			draw_circle(Vector2(640,360),2.5,Color(1,1,1,0.9))
 			if not aim.is_empty():
 				plaque(Rect2(390,405,500,40))
 				caption("E  ·  " + str(aim.name),Vector2(410,432),19,GOLD)
-		plaque(Rect2(18,661,700,40))
-		caption("WASD — ходьба   Shift — быстрее   Мышь — обзор   E — действие   Esc — курсор",Vector2(30,687),15)
+		plaque(Rect2(18,661,890,40))
+		caption("WASD — ходьба   Shift — быстрее   Мышь — обзор   E — действие   Esc — курсор   J — заказы и склад",Vector2(30,687),15)
 		if message_time > 0:
 			plaque(Rect2(18,610,1240,34))
 			caption(message.left(135),Vector2(30,633),14)
@@ -499,7 +645,7 @@ func _draw() -> void:
 	draw_line(Vector2(0,653),Vector2(1280,653),GOLD.darkened(0.5),2)
 	plaque(Rect2(18,665,280,39),Color("30261c"))
 	caption("Отойти от верстака · Esc",Vector2(30,690),16,GOLD)
-	caption("Мышь — работа с предметом",Vector2(335,690),15)
+	caption("Мышь — работа с предметом   J — заказы и склад",Vector2(335,690),15)
 
 func play_sound(kind: String) -> void:
 	if not sound: return

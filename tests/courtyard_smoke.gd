@@ -90,11 +90,36 @@ func run() -> void:
 	var camera_id: int = player.camera.get_instance_id()
 	check(FileAccess.file_exists("res://assets/models3d/lavka.glb"),"Continuous courtyard/shop geometry is exported as one reusable level")
 	check(str(world.location) == "workshop" and point("shop").is_empty() and point("workshop").is_empty(),"There are no teleport-style shop/workshop interaction markers")
+	# Check the full customer route at both edges of a character-sized corridor.
+	var street_clear := true
+	for i in range(1,world.VISITOR_ROUTE.size()):
+		var start: Vector3 = world.VISITOR_ROUTE[i-1] + Vector3.UP
+		var end: Vector3 = world.VISITOR_ROUTE[i] + Vector3.UP
+		var side := (end-start).normalized().cross(Vector3.UP)*0.28
+		for offset in [side,-side]:
+			var ray := PhysicsRayQueryParameters3D.create(start+offset,end+offset)
+			ray.exclude = [world.resident.get_node("ResidentCollision").get_rid(),player.get_rid()]
+			if not player.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(): street_clear = false
+	check(street_clear,"Customer can pass through the street entrance and reach the public side of the counter")
+	player.spawn(Vector3(5.92,0.12,3.8),0)
+	player.move_input(Vector2.DOWN)
+	await frames(105)
+	check(player.position.z > 8.4 and player.is_on_floor(),"Player leaves the shop and walks beyond the street paving")
+	player.move_input(Vector2.UP)
+	await frames(105)
+	check(player.position.z < 4.2 and player.is_on_floor(),"Player can walk from street ground back through the front door")
 	var hours: int = ui.game.hours
-	player.spawn(Vector3(-1,0.12,2.4),0)
+	key(KEY_J)
+	check(ui.modal == "overview" and not player.enabled,"Orders and stock open from the street")
+	var overview_text := PackedStringArray()
+	for line in ui.find_children("*","Label",true,false): overview_text.append(line.text)
+	check("Оружие на складе" in overview_text and "Броня на складе" in overview_text and ui.game.orders[0].name in "\n".join(overview_text),"Overview lists the current order and both equipment categories")
+	key(KEY_J)
+	check(ui.modal == "" and player.enabled and ui.game.hours == hours,"Closing the overview resumes walking without spending time")
+	player.spawn(Vector3(-1,0.12,-2.4),0)
 	player.move_input(Vector2(1,0))
 	await frames(60)
-	check(player.position.x > 1.8 and absf(player.position.z-2.4) < 0.1,"Player physically walks from yard through the doorway into the shop")
+	check(player.position.x > 1.8 and absf(player.position.z+2.4) < 0.1,"Player physically walks from yard through the doorway into the shop")
 	check(player.is_on_floor() and player.position.y > -0.05 and player.position.y < 0.25,"Door threshold is on the same walkable floor instead of floating above it")
 	check(world.room.get_instance_id() == room_id and player.get_instance_id() == player_id and player.camera.get_instance_id() == camera_id,"Walking indoors keeps the same level, player and eye camera instances")
 	player.move_input(Vector2.ZERO)
@@ -168,6 +193,25 @@ func run() -> void:
 		check(JSON.stringify(copy.export_data()) == campaign,"Pose migration does not mutate campaign history, gear or progress: " + old_room)
 		legacy.queue_free()
 		await process_frame
+	for shop in ["ironworks","timberyard","bakery"]:
+		var window := point(shop)
+		check(not window.is_empty(),"Supplier house has a trade window: " + shop)
+		if window.is_empty(): continue
+		var window_at: Vector3 = window.position
+		player.spawn(window_at+Vector3(0,-1.52,-1.25),PI)
+		await frames(4)
+		player.eye.look_at(window_at)
+		key(KEY_E)
+		check(ui.modal == shop,"Trade window opens the supplier: " + shop)
+		var resource: String = {"ironworks":"iron","timberyard":"wood","bakery":"food"}[shop]
+		var stock: int = ui.game.get(resource)
+		var coins: int = ui.game.gold
+		for action in ui.find_children("*","Button",true,false):
+			if action.text.begins_with("Купить "):
+				action.pressed.emit()
+				break
+		check(ui.game.get(resource) == stock+int(State.GOODS[resource].amount) and ui.game.gold == coins-ui.game.goods_price(resource),"Supplier exchanges gold for stock: " + shop)
+		key(KEY_ESCAPE)
 	if FileAccess.file_exists(SAVE): DirAccess.remove_absolute(SAVE)
 	player.clear_move_input()
 	ui.queue_free()

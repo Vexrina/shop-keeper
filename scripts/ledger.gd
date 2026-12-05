@@ -27,7 +27,7 @@ var packed_food: int = 8
 var packed_water: int = 8
 var packed_medicine: int = 1
 var content: VBoxContainer
-var message: String = "Новая лавка в Арброде. Начните с ковки и заказов."
+var message: String = "Новая лавка во дворе. Начните с ковки и заказов."
 var save_enabled: bool = true
 var embedded: bool = false
 var load_on_ready: bool = true
@@ -149,7 +149,7 @@ func confirm_restart() -> void:
 		game = State.new()
 		quality = 0
 		page = 0
-		act("Открыта новая лавка в Арброде."))
+		act("Открыта новая лавка во дворе."))
 	add_child(dialog)
 	dialog.popup_centered()
 
@@ -368,7 +368,7 @@ func shop() -> void:
 	inventory(true)
 
 func city() -> void:
-	heading("Арброд", "Снабжение мастерской и просьбы знакомых жителей.")
+	heading("Город", "Снабжение мастерской и просьбы знакомых жителей.")
 	var merchant := card(content, true)
 	text(merchant, "РЫНОК И ПРИПАСЫ", 15, GOLD)
 	text(merchant, "На складе: еда %d · вода %d · лекарства %d" % [game.food, game.water, game.medicine], 19)
@@ -376,7 +376,7 @@ func city() -> void:
 	var goods := flow(merchant)
 	for key in State.GOODS:
 		var data: Dictionary = State.GOODS[key]
-		var price: int = int(data.price) + (5 if game.phase >= 2 else 0)
+		var price: int = game.goods_price(key)
 		button(goods, "%d %s · %d золота" % [data.amount, data.name, price], func(): act(game.buy(key)), not game.can_act() or game.gold < price)
 	var quests := card(content)
 	text(quests, "ПРОСЬБЫ ГОРОЖАН", 15, GOLD)
@@ -500,10 +500,29 @@ func spinner(parent: Node, caption: String, value: int, update: Callable) -> voi
 	box.add_child(input)
 
 func expeditions_page() -> void:
-	heading("За городскими воротами", "Выберите конечную цель. Отряды двигаются, пока вы заняты делами; донесения открывают новые решения.")
+	heading("За городскими воротами", "Каждый час работы или отдыха продвигает поход. При ходьбе по лавке время стоит. В пути возможны находки, встречи и бои.")
+	if not game.trip_reports.is_empty():
+		var reports := card(content,game.unread_reports > 0)
+		text(reports,"Донесения с дороги",22,GOLD)
+		text(reports,str(game.trip_reports.front()),17)
+		var history := VBoxContainer.new()
+		reports.add_child(history)
+		history.hide()
+		if game.trip_reports.size() > 1:
+			button(reports,"История донесений · %d" % game.trip_reports.size(),func(): history.visible = not history.visible)
+			for entry in game.trip_reports.slice(1): text(history,str(entry),15,MUTED)
+		if game.unread_reports > 0:
+			button(reports,"Отметить прочитанным",func():
+				game.unread_reports = 0
+				act("Донесения прочитаны."))
 	if game.phase == 0:
 		text(card(content), "Сначала получите лицензию гильдии на странице кампании: репутация 4, 40 золота.", 18, GOLD)
 		return
+	var nearest: Dictionary = game.next_expedition_report()
+	if not nearest.is_empty() and game.can_act():
+		var duration: int = game.trip_hours(nearest)
+		if duration > 0:
+			button(content,"Ждать до ближайшего донесения · %d ч." % duration,func(): act(game.wait_hours(duration)))
 	for expedition in game.expeditions: active_expedition(expedition)
 	if not game.work.is_empty() and not game.has_event():
 		button(content, "Продолжить прерванное дело · осталось %d ч" % game.work.remaining if int(game.work.remaining) > 0 else "Завершить прерванное дело", func(): act(game.continue_work()))
@@ -514,6 +533,7 @@ func expeditions_page() -> void:
 		return
 	var launch := card(content, true)
 	text(launch, "ПОДГОТОВКА ПОХОДА", 15, GOLD)
+	launch.add_child(State.Region.map_view(game))
 	var choices := OptionButton.new()
 	choices.add_item("Собственный отряд · сила %d" % game.party_power())
 	for group in game.groups: choices.add_item("%s · %d золота за контракт" % [group.name, group.fee])
@@ -546,6 +566,10 @@ func expeditions_page() -> void:
 		var purpose: String = purposes_keys[selected_purpose]
 		var reason: String = game.departure_reason(index, selected_group - 1, packed_food, packed_water, packed_medicine, purpose)
 		text(box, "Можно отправляться" if reason.is_empty() else reason, 15, GREEN if reason.is_empty() else RED)
+		if index == 0 and purpose == "gather":
+			for road_id in State.Region.ROAD_IDS:
+				text(box,State.Region.summary(road_id,game.known_places),15)
+				button(box,"Отправить · " + State.Region.road(road_id).name,func(): act(game.depart(index,selected_group-1,packed_food,packed_water,packed_medicine,purpose,road_id)),not reason.is_empty(),reason)
 		button(box, "Отправить · подготовка 1 ч", func(): act(game.depart(index, selected_group - 1, packed_food, packed_water, packed_medicine, purpose)), not reason.is_empty(), reason)
 
 func zone_status(index: int) -> String:
@@ -557,9 +581,12 @@ func zone_status(index: int) -> String:
 func active_expedition(expedition: Dictionary) -> void:
 	var box := card(content, not expedition.event.is_empty())
 	var id: int = int(expedition.id)
-	text(box, "%s → %s" % [game.expedition_name(expedition), State.ZONES[int(expedition.zone)].name], 23, GOLD)
-	var status: String = "Домой: %d ч." % expedition.return_left if expedition.returning else "События %d/%d · следующее через %d ч." % [expedition.step, State.ZONES[int(expedition.zone)].events, expedition.next_event]
-	text(box, "%s · Сила %d · Груз %d/32" % [status, game.expedition_power(expedition), game.capacity_used(expedition)], 17)
+	var destination: String = State.Region.road(expedition.road_id).name if expedition.has("road_id") else State.ZONES[int(expedition.zone)].name
+	text(box, "%s → %s" % [game.expedition_name(expedition), destination], 23, GOLD)
+	text(box,"%s · В пути %d ч. · Сила %d · Груз %d/32" % [game.trip_status(expedition),expedition.elapsed,game.expedition_power(expedition),game.capacity_used(expedition)],17)
+	var control: int = game.control_level(expedition)
+	text(box,["Встречи и бои отряд решает самостоятельно.","Встречи и бои отряд решает самостоятельно.","На встречах решаете вы. В боях отряд действует самостоятельно.","На встречах и в боях решение за вами."][control],15,MUTED)
+	if expedition.has("last_auto_event"): text(box,"Последняя самостоятельная встреча: %s" % expedition.last_auto_event,15)
 	text(box, "Еда %d · Вода %d · Лекарства %d / Железо %d · Дерево %d · Соли %d / Золото %d" % [expedition.food, expedition.water, expedition.medicine, expedition.iron, expedition.wood, expedition.salts, expedition.gold], 15, MUTED)
 	if int(expedition.hunger) > 0 or int(expedition.thirst) > 0:
 		text(box, "Голод %d/3 · Жажда %d/3. Пополните припасы в точке интереса или возвращайтесь; смерть постоянна." % [expedition.hunger, expedition.thirst], 16, RED)
@@ -587,6 +614,8 @@ func event_card(parent: Node, expedition: Dictionary) -> void:
 	match str(event.kind):
 		"battle":
 			text(parent, "Осторожный бой: враг %d, 65%% золота. Атака: враг %d, полная награда. Текущая сила %d. При поражении: расход лекарства или смерть бойца и потеря его оружия." % [int(ceil(float(event.enemy) * 0.8)), event.enemy, game.expedition_power(expedition)], 15, MUTED)
+			text(parent,"На тактическом поле победа приносит 2 железа. Бой занимает 1 час, павшие теряют снаряжение.",15,MUTED)
+			button(choices,"Вступить в бой",func(): act(game.resolve_event(id,"tactical")))
 			button(choices, "Осторожный бой", func(): act(game.resolve_event(id, "careful")))
 			button(choices, "Атаковать", func(): act(game.resolve_event(id, "attack")))
 			button(choices, "Обойти и уйти домой", func(): act(game.resolve_event(id, "avoid")))

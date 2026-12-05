@@ -347,13 +347,14 @@ def shelf(x,z,mats):
     for dx in [-.92,.92]: gbox("Shelf upright",(x+dx,1.15,z),(.12,2.3,.55),mats['darkwood'])
     for y in [.18,.85,1.50,2.18]:
         gbox("Shelf board",(x,y,z),(1.9,.09,.65),mats['woodlight'])
-    for level in [.30,.97,1.62]:
+    for board_y in [.18,.85,1.50]:
+        surface = board_y + .09/2
         for i in range(4):
             if i%2:
-                obj=cyl("Pottery jar",godot((x-.65+i*.4,level+.13,z)),.115,.24,mats['pottery'],10,radius2=.08)
-                cyl("Jar lip",godot((x-.65+i*.4,level+.26,z)),.085,.045,mats['darkwood'],10)
+                obj=cyl("Pottery jar",godot((x-.65+i*.4,surface+.24/2,z)),.115,.24,mats['pottery'],10,radius2=.08)
+                cyl("Jar lip",godot((x-.65+i*.4,surface+.24+.045/2,z)),.085,.045,mats['darkwood'],10)
             else:
-                gbox("Wrapped stock",(x-.65+i*.4,level+.08,z),(.27,.20,.30),mats['linen'],.025)
+                gbox("Wrapped stock",(x-.65+i*.4,surface+.20/2,z),(.27,.20,.30),mats['linen'],.025)
 
 
 def lantern(x,y,z,mats):
@@ -505,20 +506,27 @@ def courtyard_shop(mats):
              mats['woodlight'] if i%3 else mats['wood'],.005)
     # Exterior shop shell. The courtyard is not an enclosed workshop room.
     gbox('Shop back plaster',(4.25,1.6,-4.95),(7.5,3.2,.16),mats['plaster'],.015)
-    gbox('Shop front plaster',(4.25,1.6,4.95),(7.5,3.2,.16),mats['plaster'],.015)
+    # Street entrance opens directly onto the customer side of the counter.
+    for left,right in [(.5,5.55),(7.45,8.0)]:
+        gbox('Shop front plaster',((left+right)/2,1.6,4.95),(right-left,3.2,.16),mats['plaster'],.015)
+        gbox('Shop front base beam',((left+right)/2,.12,4.82),(right-left,.15,.15),mats['darkwood'],.012)
+    for x in [5.55,7.45]:
+        gbox('Street door jamb',(x,1.36,4.95),(.16,2.72,.29),mats['darkwood'],.014)
+    gbox('Street door header',(6.5,2.72,4.95),(2.06,.18,.29),mats['darkwood'],.014)
+    gbox('Street door lintel',(6.5,3,4.95),(1.90,.4,.16),mats['plaster'],.012)
+    paving = gbox('Street entrance paving',(6.5,-.19,6.46),(2.3,.20,3.12),mats['stone'],.012)
+    paving.rotation_euler.x = .059  # Rise from the exterior soil to the shop floor.
     gbox('Shop right plaster',(7.95,1.6,0),(.16,3.2,10),mats['plaster'],.015)
     gbox('Shop ceiling',(4.25,3.30,0),(7.65,.18,10.05),mats['woodlight'],.012)
-    # Separating wall has a 1.8 metre opening, clear from z=1.4 through 3.2.
-    # Bury plaster end caps inside the timber. Ending at the opening edges
-    # made plaster coplanar with the jamb reveals, exposing white triangles.
-    gbox('Shared wall rear',(.5,1.6,-1.84),(.20,3.2,6.32),mats['plaster'],.012)
-    gbox('Shared wall front',(.5,1.6,4.14),(.20,3.2,1.72),mats['plaster'],.012)
-    gbox('Shared wall lintel',(.5,2.98,2.30),(.20,.44,1.80),mats['plaster'],.012)
+    # Service doorway connects the yard to the working side of the counter.
+    gbox('Shared wall rear',(.5,1.6,-4.14),(.20,3.2,1.72),mats['plaster'],.012)
+    gbox('Shared wall front',(.5,1.6,1.84),(.20,3.2,6.32),mats['plaster'],.012)
+    gbox('Shared wall lintel',(.5,2.98,-2.30),(.20,.44,1.80),mats['plaster'],.012)
     for x in [.65,2.75,5.25,7.8]:
         for z in [-4.82,4.82]:
             gbox('Shop structural post',(x,1.60,z),(.15,3.2,.15),mats['darkwood'],.014)
     for z in [-4.82,4.82]:
-        for y in [.12,3.08]:
+        for y in ([3.08] if z > 0 else [.12,3.08]):
             gbox('Shop wall beam',(4.25,y,z),(7.4,.15,.15),mats['darkwood'],.012)
     for z in [-3.6,-1.0,1.3,3.6]:
         gbox('Shop ceiling joist',(4.25,3.12,z),(7.4,.16,.13),mats['darkwood'],.012)
@@ -529,17 +537,17 @@ def courtyard_shop(mats):
             gbox('Shop daylight pane',(x+dx,2.15,-4.75),(.48,.88,.025),mats['window'],.006)
         gbox('Shop window sill',(x,1.60,-4.70),(1.36,.10,.26),mats['woodlight'],.014)
     # Door frame is grounded. No threshold crosses the walking floor.
-    for z in [1.32,3.28]:
+    for z in [-3.28,-1.32]:
         gbox('Door frame grounded jamb',(.5,1.36,z),(.29,2.72,.16),mats['darkwood'],.014)
-    gbox('Door frame header',(.5,2.72,2.30),(.29,.18,2.12),mats['darkwood'],.014)
+    gbox('Door frame header',(.5,2.72,-2.30),(.29,.18,2.12),mats['darkwood'],.014)
     # A 90 degree open leaf: span x=.64..2.34, z=1.40, y=.02..2.54.
     for i in range(7):
-        gbox('Door open leaf plank',(.64+(i+.5)*(1.70/7),1.28,1.40),
+        gbox('Door open leaf plank',(.64+(i+.5)*(1.70/7),1.28,-1.40),
              (1.70/7-.008,2.52,.075),mats['wood'],.008)
     for y in [.34,2.14]:
-        gbox('Door open leaf iron brace',(1.49,y,1.35),(1.64,.075,.025),mats['darkmetal'],.006)
-        cyl('Door hinge barrel',godot((.64,y,1.40)),.045,.22,mats['darkmetal'],10)
-    sphere('Door mounted handle',godot((2.12,1.15,1.34)),(.045,.03,.045),mats['brass'],10,5)
+        gbox('Door open leaf iron brace',(1.49,y,-1.35),(1.64,.075,.025),mats['darkmetal'],.006)
+        cyl('Door hinge barrel',godot((.64,y,-1.40)),.045,.22,mats['darkmetal'],10)
+    sphere('Door mounted handle',godot((2.12,1.15,-1.34)),(.045,.03,.045),mats['brass'],10,5)
     # Courtyard boundary walls and a real delivery gate in the front fence.
     gbox('Yard left stone wall',(-7.96,.72,0),(.20,1.44,10),mats['stone'],.025)
     gbox('Yard back stone wall',(-3.75,.90,-4.96),(8.5,1.8,.20),mats['stone'],.025)
@@ -605,7 +613,7 @@ def courtyard_shop(mats):
     gbox('Indoor counter front',(4.6,.54,.65),(4.30,.84,.075),mats['wood'],.015)
     for x in [2.65,3.6,4.6,5.6,6.55]:
         gbox('Indoor counter panel trim',(x,.54,.70),(.045,.76,.025),mats['woodlight'],.004)
-    hotspot('customer',(4.6,1,-1.15))
+    hotspot('customer',(4.6,1.45,1.22))
     shelf(6.5,-4.4,mats)
     hotspot('inventory',(6.5,1.2,-4.1))
     gbox('Shop orders board',(2.1,1.6,-4.70),(1.20,1.15,.10),mats['wood'])
@@ -626,24 +634,61 @@ def courtyard_shop(mats):
     gbox('Chronicle pages',(2.3,1.032,3.7),(.38,.018,.29),mats['linen'],.003)
     hotspot('journal',(2.3,1.0,3.7))
     # Rest bench is a real seat on courtyard paving, clear of the gate approach.
-    for x in [-2.64,-1.36]:
+    for x in [-3.74,-2.46]:
         for z in [3.48,3.88]:
             gbox('Rest seat grounded leg',(x,.19,z),(.10,.38,.10),mats['darkwood'],.012)
     for i in range(3):
-        gbox('Rest seat plank',(-2,.41,3.48+i*.19),(1.65,.10,.17),mats['woodlight'],.012)
-    for x in [-2.70,-1.30]:
+        gbox('Rest seat plank',(-3.1,.41,3.48+i*.19),(1.65,.10,.17),mats['woodlight'],.012)
+    for x in [-3.80,-2.40]:
         gbox('Rest seat back post',(x,.65,3.95),(.10,.90,.10),mats['darkwood'],.012)
-    gbox('Rest seat backrest',(-2,.80,3.95),(1.65,.22,.07),mats['wood'],.012)
-    hotspot('wait',(-2,.8,3.7))
+    gbox('Rest seat backrest',(-3.1,.80,3.95),(1.65,.22,.07),mats['wood'],.012)
+    hotspot('wait',(-3.1,.8,3.7))
     hotspot('city',(-1,1,4.5))
     for x,y,z in [(1.0,2.25,-4.60),(7.65,2.35,.8),(-7.1,2.45,-4.1)]:
         lantern(x,y,z,mats)
     asset_root['layout']='single continuous courtyard under canopy plus adjoining indoor shop'
     asset_root['floor_top_y']=0.0
     asset_root['door_bottom_y']=0.02
-    asset_root['door_clear_opening_z']=[1.4,3.2]
+    asset_root['door_clear_opening_z']=[-3.2,-1.4]
     asset_root['door_open_degrees']=90
     export('lavka.glb')
+
+
+def supplier_house(kind, mats):
+    begin(kind)
+    iron = kind == 'ironworks'
+    width = 4.4 if iron else 5.2
+    gbox('Foundation',(0,.17,0),(width,.34,3.8),mats['stone'])
+    gbox('House walls',(0,1.58,0),(width,2.50,3.8),mats['plaster' if iron else 'wood'])
+    # Gabled roof, with eaves overhanging both ends.
+    span = width/2+.24
+    verts = [godot((x,y,z)) for z in [-2.16,2.16]
+             for x,y in [(-span,2.78),(0,4.14),(span,2.78)]]
+    mesh('Pitched roof',verts,[(0,1,2),(5,4,3),(0,3,4,1),(1,4,5,2),(2,5,3,0)],mats['roof' if iron else 'darkwood'])
+    for x in [-width/2+.08,-.95,1.02,width/2-.08]:
+        gbox('Facade timber',(x,1.55,-1.92),(.12,2.50,.12),mats['darkwood'])
+    gbox('Counter opening',(0,1.62,-1.93),(1.85,1.16,.11),mats['ink'])
+    gbox('Service sill',(0,1.04,-2.14),(2.15,.14,.56),mats['woodlight'])
+    gbox('Window canopy',(0,2.32,-2.18),(2.35,.15,.74),mats['roof' if iron else 'woodlight'])
+    if iron:
+        gbox('Masonry chimney',(1.35,3.1,.42),(.76,2.55,.8),mats['stone'])
+        gbox('Chimney cap',(1.35,4.4,.42),(.89,.18,.94),mats['darkmetal'])
+        for i in range(3):
+            gbox('Iron ingot',(-.48+i*.34,1.19,-2.24),(.29,.13,.23),mats['steel'],.035)
+    elif kind == 'bakery':
+        gbox('Brick oven chimney',(-1.3,3.42,.45),(.85,2.1,.84),mats['pottery'])
+        for i in range(4):
+            sphere('Golden loaf',godot((-.66+i*.43,1.22,-2.16)),(.19,.13,.105),mats['woodlight'])
+        for i in range(7):
+            gbox('Striped canvas',(-.99+i*.33,2.43,-2.19),(.33,.07,.8),mats['linen' if i%2 else 'pottery'])
+    else:
+        for i in range(5):
+            beam('Stacked timber',godot((-2.34,.19+.27*(i//3),-2.27+.25*(i%3))),
+                 godot((-1.03,.19+.27*(i//3),-2.27+.25*(i%3))),.14,mats['woodlight'],10)
+        for i in range(3):
+            gbox('Sawn board',(.32,1.15+i*.08,-2.16),(.93,.075,.22),mats['woodlight'],.008)
+    hotspot(kind,(0,1.62,-2.25))
+    export(kind+'.glb')
 
 
 def material_palette():
@@ -702,6 +747,7 @@ def build():
     mats=material_palette()
     for name in ['workshop','shop','workbench','map']: room(name,mats)
     courtyard_shop(mats)
+    for kind in ["ironworks","timberyard","bakery"]: supplier_house(kind,mats)
     for id,look in LOOKS.items(): character(id,look,mats)
     for kind in ['sword','axe','staff','shield']:
         for reinforced in [False,True]: item_model(kind,reinforced,mats)

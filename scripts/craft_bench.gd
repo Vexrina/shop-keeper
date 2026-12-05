@@ -24,10 +24,16 @@ var spark_origin := Vector2.ZERO
 var rubbing: bool = false
 var instruction: String = "Соберите предмет: перетащите три детали на контур."
 
+var campaign
+
+func work_blocker() -> String:
+	return campaign.craft_reason(kind,quality,processing) if campaign else ""
+
 func _ready() -> void:
 	model_view = Stage3D.new()
 	add_child(model_view)
 	model_view.sync(self)
+	migrate_axe_patches()
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	resized.connect(queue_redraw)
@@ -47,7 +53,7 @@ func hit_position(index: int) -> Vector2:
 	if kind == 3: return Vector2(585 + index * 55,330)
 	if kind == 0: return Vector2(665 + index * 110, 330)
 	if kind == 2: return Vector2(950 + index * 22, 330)
-	return Vector2(900 + index * 32, 320 + (index % 2) * 15)
+	return model_view.axe_strike(index,self)
 
 func reset_recipe(index: int) -> void:
 	if index not in available_recipes or index < 0 or index >= RECIPES.size(): return
@@ -85,13 +91,22 @@ func restore_draft(data: Dictionary) -> void:
 	patches = []
 	for point in data.get("patches",[]):
 		if point is Array and point.size() == 2: patches.append(Vector2(float(point[0]),float(point[1])))
+	migrate_axe_patches()
 	selected_part = -1
 	dragging = false
 	rubbing = false
 	instruction = {"assembly":"Добавьте детали на подсвеченные места.","forge":"По одному удару по каждой отметке.","polish":"Проведите оселком по тёмным следам.","ready":"Готово. Заберите предмет с верстака."}[stage]
 	queue_redraw()
 
+func migrate_axe_patches() -> void:
+	if kind != 1 or stage != "polish" or not model_view: return
+	for index in 3:
+		var old_mark := Vector2(900 + index * 32, 320 + (index % 2) * 15)
+		var remaining := patches.find(old_mark)
+		if remaining >= 0: patches[remaining] = hit_position(index)
+
 func place_part(index: int, position: Vector2) -> bool:
+	if work_blocker() != "": return false
 	if stage != "assembly" or index < 0 or index > 2 or placed[index]: return false
 	if not slot(index).has_point(position):
 		instruction = "Эта деталь подходит к подсвеченному контуру."
@@ -109,6 +124,7 @@ func place_part(index: int, position: Vector2) -> bool:
 	return true
 
 func hammer(position: Vector2) -> bool:
+	if work_blocker() != "": return false
 	if stage != "forge": return false
 	for index in 3:
 		if position.distance_to(hit_position(index)) <= 22 and int(hits[index]) < 1:
@@ -127,6 +143,7 @@ func hammer(position: Vector2) -> bool:
 	return false
 
 func polish(position: Vector2) -> bool:
+	if work_blocker() != "": return false
 	if stage != "polish": return false
 	var count_before: int = patches.size()
 	patches = patches.filter(func(patch): return position.distance_to(patch) > 30)
@@ -141,6 +158,7 @@ func polish(position: Vector2) -> bool:
 	return false
 
 func take_item() -> bool:
+	if work_blocker() != "": return false
 	if stage != "ready": return false
 	stage = "finished"
 	instruction = "Работа завершена. Предмет отправлен на склад."
@@ -173,6 +191,7 @@ func _gui_input(event: InputEvent) -> void:
 				draft_changed.emit()
 				queue_redraw()
 				return
+		if work_blocker() != "": return
 		match stage:
 			"assembly":
 				if selected_part >= 0 and slot(selected_part).has_point(pointer):
@@ -262,7 +281,11 @@ func _draw() -> void:
 		elif stage == "polish":
 			draw_style_box(plaque(Color("a49a7c")),Rect2(pointer-Vector2(15,8),Vector2(38,17)))
 	draw_style_box(plaque(Color("282b22")), Rect2(225,455,830,58))
-	label_at(instruction, Vector2(245,488), 16)
+	var blocker := work_blocker()
+	label_at(instruction if blocker.is_empty() else blocker, Vector2(245,480), 16, Color("eadbc1") if blocker.is_empty() else Color("ffae99"))
+	if campaign:
+		var cost: Vector2i = campaign.material_cost(kind,quality,processing)
+		label_at("В наличии / нужно     Железо: %d / %d     Дерево: %d / %d" % [campaign.iron,cost.x,campaign.wood,cost.y], Vector2(245,502), 15)
 
 func plaque(color: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()

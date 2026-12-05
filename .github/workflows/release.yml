@@ -32,7 +32,7 @@ jobs:
           gh release create "$RELEASE_TAG" \
             "dist/shop-keeper-${RELEASE_TAG}-source.zip" \
             --verify-tag \
-            --title "Уголь и слава ${RELEASE_TAG} — прототип" \
+            --title "Уголь и слава ${RELEASE_TAG} — альфа" \
             --notes-file .github/RELEASE_NOTES.md \
             --prerelease
 
