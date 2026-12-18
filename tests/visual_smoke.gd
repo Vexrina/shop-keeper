@@ -8,9 +8,9 @@ func _initialize() -> void:
 func run() -> void:
 	root.size = Vector2i(1280,720)
 	var ui = load("res://scenes/main.tscn").instantiate()
-	root.add_child(ui)
 	ui.save_enabled = false
 	ui.game = State.new()
+	root.add_child(ui)
 	ui.message_time = 0
 	DirAccess.make_dir_recursive_absolute("res://screenshots")
 	ui.navigate_room("workshop")
@@ -69,7 +69,7 @@ func run() -> void:
 	ui.game.escape("river")
 	ui.open_ledger(0)
 	await capture("ending")
-	print("VISUAL SMOKE: captured 2D rooms, manual crafting, orders, map, event and campaign finale")
+	print("VISUAL SMOKE: captured shop, manual crafting, orders, map, event and campaign finale")
 	quit()
 
 func capture(name: String) -> void:

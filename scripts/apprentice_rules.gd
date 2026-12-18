@@ -36,6 +36,11 @@ static func busy(state, id: String) -> bool:
 static func bench_reserved(state, bench: String) -> bool:
 	return bench == BENCH and busy(state, WORKER)
 
+static func weapon_started(draft: Dictionary) -> bool:
+	var kind = draft.get("kind",0)
+	if typeof(kind) not in [TYPE_INT,TYPE_FLOAT] or not draft.get("placed",[]) is Array: return true
+	return int(kind) in [0,1] and (true in draft.get("placed",[]) or draft.get("stage","assembly") != "assembly")
+
 static func demand_kind(state) -> int:
 	return 0 if state.production.specialization == "blades" and state.orders_completed % 2 == 0 else -1
 
@@ -61,8 +66,7 @@ static func job_reason(state, kind: int) -> String:
 	if kind not in [0,1] or not state.recipe_available(kind) or not state.craft_history.has("%d:0" % kind): return "Изготовьте образец этого изделия обычного качества."
 	if not busy(state, WORKER) and (not state.character_available(WORKER) or state.visitor.get("character_id","") == WORKER): return "Ним занят или недоступен."
 	if state.production.queue.size() >= MAX_QUEUE: return "Две работы уже назначены."
-	var draft: Dictionary = state.manual_draft
-	if int(draft.get("kind",0)) != 3 and (true in draft.get("placed",[]) or draft.get("stage","assembly") != "assembly"): return "На оружейном верстаке лежит начатая работа."
+	if weapon_started(state.manual_draft): return "На оружейном верстаке лежит начатая работа."
 	var recipe: Dictionary = state.RECIPES[kind]
 	if state.iron < int(recipe.iron) or state.wood < int(recipe.wood) or state.gold < WAGE: return "Не хватает материалов или платы ученику."
 	return ""
@@ -111,6 +115,7 @@ static func tick(state) -> void:
 # Call after the base save schema and its references have been checked.
 static func valid_assignment(data: Dictionary) -> bool:
 	if data.production.queue.is_empty(): return true
+	if weapon_started(data.manual_draft): return false
 	if not data.characters[WORKER].alive or not data.workstations.weapon: return false
 	if data.visitor.get("character_id","") == WORKER: return false
 	for hero in data.heroes:
@@ -118,7 +123,7 @@ static func valid_assignment(data: Dictionary) -> bool:
 	for expedition in data.expeditions:
 		if WORKER in expedition.roster_ids: return false
 	var work: Dictionary = data.work
-	if work.get("kind","") == "craft" and int(work.data.kind) != 3: return false
+	if work.get("kind","") == "craft" and int(work.data.kind) in [0,1]: return false
 	if work.get("kind","") == "sell" and work.data.get("character_id","") == WORKER: return false
 	if work.get("kind","") == "recruit":
 		var index := int(work.get("data",{}).get("hero",-1))

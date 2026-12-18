@@ -93,11 +93,14 @@ func run() -> void:
 		if node.get_meta("item_id",-1) == 11: weapon_found = true
 	assert(person_found)
 	assert(weapon_found)
-	var move_button: Button = board.choices.get_child(0)
-	assert(move_button.text.begins_with("Шаг"))
-	move_button.pressed.emit()
+	assert(board.chart.targets.has(1))
+	board.chart.targets[1].pressed.emit()
+	assert(board.execute.visible and board.execute.text.begins_with("Шаг"))
+	board.execute.pressed.emit()
 	assert(battle.ap == 1)
-	board.choices.get_child(-1).pressed.emit()
+	board.play("retreat",-1)
+	assert(board.warning != null and battle.outcome == "")
+	board.confirm_departure()
 	assert(battle.outcome == "retreat")
 	board.queue_free()
 	await process_frame

@@ -26,7 +26,7 @@ func run() -> void:
 	root.add_child(bench)
 	bench.reset_recipe(3)
 	check(bench.kind == 0,"Closed recipe cannot be selected directly")
-	click(bench,Vector2(620,200))
+	click(bench,bench.processing_rect(1).get_center())
 	check(bench.processing == "reinforced","Mouse selects reinforced processing")
 	for index in 3:
 		click(bench,bench.tray(index).get_center())

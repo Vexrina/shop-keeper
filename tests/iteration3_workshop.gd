@@ -1,6 +1,7 @@
 extends SceneTree
 
 const State = preload("res://scripts/campaign_state.gd")
+const Craft = preload("res://tests/craft_methods.gd")
 var failures := 0
 var checks := 0
 
@@ -20,25 +21,15 @@ func find_button(node: Node, prefix: String) -> Button:
 		if found: return found
 	return null
 
-func click_bench(bench, point: Vector2, pressed: bool = true) -> void:
-	var event := InputEventMouseButton.new()
-	event.button_index = MOUSE_BUTTON_LEFT
-	event.pressed = pressed
-	event.position = point * bench.size / Vector2(1280,720)
-	bench._gui_input(event)
-
 func manual_craft(ui, kind: int, reinforced: bool = false) -> void:
 	ui.navigate_room("bench")
 	var bench = ui.bench
-	click_bench(bench,Vector2(270+kind*155,128))
-	if reinforced: click_bench(bench,Vector2(640,200))
-	for i in 3:
-		click_bench(bench,bench.tray(i).get_center())
-		click_bench(bench,bench.slot(i).get_center(),false)
-	for i in 3: click_bench(bench,bench.hit_position(i))
-	for point in bench.patches.duplicate(): click_bench(bench,point)
+	Craft.click(bench,bench.recipe_rect(kind).get_center())
+	if reinforced: Craft.click(bench,bench.processing_rect(1).get_center())
+	Craft.assemble(bench)
+	Craft.finish_work(bench)
 	check(bench.stage == "ready","Mouse crafting reaches the ready state")
-	click_bench(bench,Vector2(650,590))
+	Craft.click(bench,bench.TAKE.get_center())
 
 func capture(name: String) -> void:
 	if DisplayServer.get_name() == "headless": return
@@ -47,6 +38,7 @@ func capture(name: String) -> void:
 	root.get_texture().get_image().save_png("res://screenshots/iteration3_%s.png" % name)
 
 func run() -> void:
+	root.size = Vector2i(1280,720)
 	var state = State.new()
 	var start_gold: int = state.gold
 	state.craft(3,0)
@@ -82,9 +74,9 @@ func run() -> void:
 	legacy.level = 3
 	check(copy.import_data(legacy) and copy.level == 3 and copy.workstations.armor,"Legacy mastery is preserved and grants the first station")
 	var ui = load("res://scenes/main.tscn").instantiate()
-	root.add_child(ui)
 	ui.save_enabled = false
 	ui.game = State.new()
+	root.add_child(ui)
 	ui.navigate_room("bench")
 	await process_frame
 	ui.bench.place_part(0,ui.bench.slot(0).get_center())

@@ -1,20 +1,27 @@
 ﻿param(
     [Parameter(Mandatory = $true)][string]$Godot,
-    [string]$Version = '0.3.0'
+    [string]$Version = '0.4.0',
+    [string]$TemplatePath
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 $stagePath = Join-Path $projectRoot "build/windows-project-$Version"
 $outputPath = Join-Path $projectRoot "dist/shop-keeper-$Version-windows-x64"
-$templatePath = Join-Path $projectRoot 'build/templates/windows_release_x86_64.exe'
+$exePath = Join-Path $outputPath 'ShopKeeper.exe'
+$instructionsPath = Join-Path $outputPath 'README.txt'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
 if (-not (Test-Path -LiteralPath $Godot)) { throw "Godot executable not found: $Godot" }
-if (-not (Test-Path -LiteralPath $templatePath)) {
-    & python (Join-Path $PSScriptRoot 'download_windows_template.py') --output $templatePath
-    if ($LASTEXITCODE -ne 0) { throw 'Template download failed' }
+if (-not $TemplatePath) {
+    $TemplatePath = Join-Path $projectRoot 'build/templates/windows_release_x86_64.exe'
+    if (-not (Test-Path -LiteralPath $TemplatePath)) {
+        $python = if (Get-Command python -ErrorAction SilentlyContinue) { 'python' } else { 'python3' }
+        & $python (Join-Path $PSScriptRoot 'download_windows_template.py') --output $TemplatePath
+        if ($LASTEXITCODE -ne 0) { throw 'Template download failed' }
+    }
 }
+if (-not (Test-Path -LiteralPath $TemplatePath -PathType Leaf)) { throw "Windows template not found: $TemplatePath" }
 New-Item -ItemType Directory -Force -Path $stagePath, $outputPath | Out-Null
 [IO.File]::WriteAllText((Join-Path $projectRoot 'build/.gdignore'), '', $utf8)
 foreach ($folder in @('scripts', 'scenes', 'assets')) {
@@ -42,7 +49,7 @@ renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 "@
 [IO.File]::WriteAllText((Join-Path $stagePath 'project.godot'), $projectConfig, $utf8)
-$templateForward = $templatePath.Replace('\', '/')
+$templateForward = (Resolve-Path -LiteralPath $TemplatePath).ProviderPath.Replace('\', '/')
 $exportConfig = @"
 [preset.0]
 name="Windows Desktop"
@@ -76,22 +83,43 @@ application/modify_resources=false
 
 & $Godot --headless --path $stagePath --editor --import
 if ($LASTEXITCODE -ne 0) { throw 'Godot import failed' }
-& $Godot --headless --path $stagePath --export-release 'Windows Desktop' (Join-Path $outputPath 'ShopKeeper.exe')
+& $Godot --headless --path $stagePath --export-release 'Windows Desktop' $exePath
 if ($LASTEXITCODE -ne 0) { throw 'Windows export failed' }
 
 $instructions = @"
-УГОЛЬ И СЛАВА / Shop Keeper $Version
+УГОЛЬ И СЛАВА / Shop Keeper $Version · Люди у переправы
 
-Запустите ShopKeeper.exe. Установка Godot и .NET не требуется.
-Windows x64, OpenGL 3.3.
+Запустите ShopKeeper.exe на Windows x64 с поддержкой OpenGL 3.3.
+Устанавливать Godot, .NET и MCP не нужно.
 
-WASD — ходьба, мышь — обзор. Подойдите к верстаку и нажмите E, чтобы начать работу.
+WASD — ходьба, Shift — бег, мышь — обзор. Подойдите к верстаку и нажмите E.
+J — заказы и склад. P — карта, если есть поход или донесение. Esc — назад.
+K — мастерство кузнеца, уровни Q1–Q3, бронный верстак и подмастерье.
+На синем столе чар справа под навесом вставьте кристалл в посох и соедините руны.
+
+B в лавке — пробный бой у парома. Он не меняет кампанию и сохранение.
+ПКМ — поворот и наклон, колесо — масштаб, WASD — сдвиг, Home — исходный вид.
+Нажмите на цель, подтвердите вторым щелчком или Enter. Пробел — конец хода.
+Tab — прогноз, Esc — отменить выбор или открыть меню боя.
+
+До войны установите бронный верстак у печи и сделайте щит.
+Нажмите J, выберите «Люди у переправы» и передайте щит перевозчице.
+Во второй визит примите поручение и откройте «Разведка и спасение».
+Для похода нужна лицензия гильдии. В бою защитите путь троих к парому.
+Когда все на борту, подведите бойца к канату и нажмите «Отчалить».
+После возвращения отряда поговорите с перевозчицей о судьбе людей и настила.
+
+Esc → «Сохранить бой» запишет текущий ход. Игра продолжится при следующем запуске.
+Автосохранение v7, чтение v2–v7. Перед обновлением сделайте копию файла
+%APPDATA%\Godot\app_userdata\shop-keeper\shop_keeper_v2.json
 
 Godot Engine (MIT): https://godotengine.org/license/
 Source: https://github.com/Vexrina/shop-keeper
 "@
-[IO.File]::WriteAllText((Join-Path $outputPath 'README.txt'), $instructions, $utf8)
+[IO.File]::WriteAllText($instructionsPath, $instructions, $utf8)
 $zipPath = "$outputPath.zip"
-Compress-Archive -Path (Join-Path $outputPath '*') -DestinationPath $zipPath -Force
-Get-FileHash -LiteralPath $zipPath -Algorithm SHA256
+Compress-Archive -LiteralPath $exePath, $instructionsPath -DestinationPath $zipPath -Force
+Get-FileHash -LiteralPath $exePath, $zipPath -Algorithm SHA256 | ForEach-Object {
+    Write-Output "SHA-256 $($_.Hash)  $($_.Path)"
+}
 Write-Output "Windows build: $zipPath"

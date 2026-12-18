@@ -2,6 +2,7 @@ extends "res://tests/courtyard_smoke.gd"
 
 const Apprentice = preload("res://scripts/apprentice_rules.gd")
 const Tactical = preload("res://scripts/tactical_rules.gd")
+const Board = preload("res://scripts/tactical_board.gd")
 const JOINT_SAVE := "user://slices_joint_test.json"
 
 func round_trip(state):
@@ -121,6 +122,11 @@ func play(legacy: bool) -> void:
 	key(KEY_E)
 	await process_frame
 	check(ui.modal == "ledger" and ui.section == 5, "Physical map opens expedition ledger")
+	var prepare := button_named("Новый поход")
+	check(prepare != null, "Map offers ordinary expeditions")
+	if prepare == null: return
+	prepare.pressed.emit()
+	await process_frame
 	var launch := button_named("Тропа по гряде")
 	if launch == null:
 		check(false, "Physical map provides ridge departure control")
@@ -138,6 +144,11 @@ func play(legacy: bool) -> void:
 	await frames(2)
 	check(await approach("upgrade"), "Forge ledger reachable on foot")
 	key(KEY_E)
+	await process_frame
+	var apprentice := button_named("Подмастерье")
+	check(apprentice != null, "Apprentice opens from mastery screen")
+	if not apprentice: return
+	apprentice.pressed.emit()
 	await process_frame
 	var title := button_named("Получить звание")
 	check(title != null, "Earned specialization accessible at physical forge")
@@ -179,10 +190,15 @@ func play(legacy: bool) -> void:
 	if state.production.queue.is_empty(): return
 	var remaining_before := int(state.production.queue.front().remaining)
 	var hours_before := int(state.hours)
-	var move := button_named("Шаг на B1")
-	check(move != null, "Isolated tactical board offers a first move")
-	if move == null: return
-	move.pressed.emit()
+	var field: Control
+	for child in ui.get_children():
+		if child is Board: field = child
+	check(field != null,"Main scene embeds tactical board")
+	if not field: return
+	check(field.chart.targets.has(1), "Isolated tactical board offers a first move")
+	if not field.chart.targets.has(1): return
+	field.chart.targets[1].pressed.emit()
+	field.execute.pressed.emit()
 	var board: Dictionary = JSON.parse_string(JSON.stringify(state.battle))
 	state = round_trip(state)
 	check(JSON.parse_string(JSON.stringify(state.battle)) == board, "Mid-turn units, HP and actions restored")
@@ -223,8 +239,9 @@ func play(legacy: bool) -> void:
 func run() -> void:
 	root.size = Vector2i(1280, 720)
 	ui = load("res://scenes/main.tscn").instantiate()
-	root.add_child(ui)
 	ui.save_enabled = false
+	ui.game = State.new()
+	root.add_child(ui)
 	await play(false)
 	await play(true)
 	print("JOINT SLICES: %d checks, %d failures" % [checks, failures])

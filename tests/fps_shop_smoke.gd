@@ -70,8 +70,9 @@ func fixture() -> void:
 func run() -> void:
 	root.size = Vector2i(1280,720)
 	ui = load("res://scenes/main.tscn").instantiate()
-	root.add_child(ui)
 	ui.save_enabled = false
+	root.add_child(ui)
+	await frames(12)
 	fixture()
 	await frames(5)
 	var player = ui.world_view.player
@@ -173,6 +174,7 @@ func run() -> void:
 	recovered.restore_pose_state(restored.spatial_state)
 	recovered.show_location("workshop",restored)
 	check(recovered.player.position.distance_to(pose) < 0.15,"Disk reload restores physical position in the unified level without duplicating campaign data")
+	if DisplayServer.get_name() != "headless": await RenderingServer.frame_post_draw
 	recovered.queue_free()
 	await process_frame
 	var old: Dictionary = restored.export_data()

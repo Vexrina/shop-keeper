@@ -66,7 +66,7 @@ func request_rebuild() -> void:
 
 func rebuild() -> void:
 	pending = false
-	if not viewport: return
+	if not viewport or not is_inside_tree() or is_queued_for_deletion(): return
 	if is_instance_valid(model):
 		viewport.remove_child(model)
 		model.queue_free()

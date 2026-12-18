@@ -1,6 +1,7 @@
 extends SceneTree
 const Bench = preload("res://scripts/craft_bench.gd")
 const Models = preload("res://scripts/model_stage.gd")
+const Craft = preload("res://tests/craft_methods.gd")
 var failures: int = 0
 var checks: int = 0
 
@@ -30,21 +31,26 @@ func run() -> void:
 			bench.model_view.sync(bench)
 			await process_frame
 			check(bench.model_view is SubViewport and bench.model_view.own_world_3d, "Bench has an independent real 3D viewport")
-			check(bench.model_view.rendered_parts == 3, "All three actual component meshes appear in trays: %d %s" % [kind,processing])
+			var stage = bench.model_view
+			var expected_parts := 2 if kind in [1,2] else 3
+			check(stage.rendered_parts == expected_parts and stage.loose.size() == Bench.Strokes.PARTS[kind].size(), "Each loose part and fixed base has visible geometry: %d %s" % [kind,processing])
+			check(stage.pieces.has_node("RuneTable") == (kind == 2), "Only the staff uses the rune table")
 			if processing == "reinforced" and "--capture" in OS.get_cmdline_user_args():
 				for frame in 4: await process_frame
 				await RenderingServer.frame_post_draw
 				root.get_texture().get_image().save_png("res://screenshots/bench_3d_%d_assembly.png" % kind)
-			for i in 3: bench.place_part(i,bench.slot(i).get_center())
+			Craft.assemble(bench)
 			bench.model_view.sync(bench)
 			check(bench.stage == "forge" and bench.model_view.rendered_parts == 1, "Assembly produces one real 3D workpiece")
-			for i in 3: bench.hammer(bench.hit_position(i))
+			check(stage.pieces.has_node("Wedge") == (kind == 1), "Only the axe has a physical wedge")
+			for i in (2 if kind == 1 else 3): Craft.next_action(bench)
 			var draft: Dictionary = JSON.parse_string(JSON.stringify(bench.export_draft()))
 			bench.restore_draft(draft)
-			check(bench.stage == "polish" and bench.processing == processing, "3D work restores the same recipe, variant and crafting stage")
-			for point in bench.patches.duplicate(): bench.polish(point)
+			check(bench.stage == ("forge" if kind == 1 else "polish") and bench.processing == processing, "3D work restores the same recipe, variant and crafting stage")
+			Craft.finish_work(bench)
 			bench.model_view.sync(bench)
-			check(bench.stage == "ready", "Polishing completes the 3D workpiece")
+			check(bench.stage == "ready", "The recipe finishes on its own 3D workpiece")
+			bench.take_item()
 	if "--capture" in OS.get_cmdline_user_args():
 		bench.spark_time = 0
 		bench.queue_redraw()

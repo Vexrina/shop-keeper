@@ -31,9 +31,9 @@ func visible_text(node: Node) -> String:
 
 func run() -> void:
 	var ui = load("res://scenes/main.tscn").instantiate()
-	root.add_child(ui)
 	ui.save_enabled = false
 	ui.game = State.new()
+	root.add_child(ui)
 	var standalone := Ledger.new()
 	standalone.load_on_ready = false
 	standalone.save_enabled = false

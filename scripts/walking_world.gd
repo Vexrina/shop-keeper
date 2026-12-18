@@ -1,7 +1,7 @@
 extends "res://scripts/shop_world.gd"
 ## First-person shop. Rendering assets and campaign rules remain shared.
 const Player = preload("res://scripts/player_controller.gd")
-const LABELS = {"bakery":"Купить еду", "ironworks":"Купить железо", "timberyard":"Купить древесину", "bench":"Рабочий верстак", "armor_bench":"Бронный верстак", "inventory":"Склад изделий", "upgrade":"Печь и улучшение мастерской", "party":"Люди и снаряжение", "shop":"В торговый зал", "workshop":"В мастерскую", "orders":"Доска заказов", "customer":"Поговорить с посетителем", "city":"Поставки и городские дела", "map":"Карта походов", "journal":"Письма и поручения", "wait":"Отдохнуть 6 часов"}
+const LABELS = {"bakery":"Купить еду", "ironworks":"Купить железо", "timberyard":"Купить древесину", "staff_bench":"Стол чар · посохи", "bench":"Оружейный верстак · мечи и топоры", "armor_bench":"Бронный верстак", "inventory":"Склад изделий", "upgrade":"Мастерство кузнеца · K", "party":"Люди и снаряжение", "shop":"В торговый зал", "workshop":"В мастерскую", "orders":"Доска заказов", "customer":"Поговорить с посетителем", "city":"Поставки и городские дела", "map":"Карта походов", "journal":"Письма и поручения", "wait":"Отдохнуть 6 часов"}
 var player: CharacterBody3D
 var studio_camera: Camera3D
 var room_positions: Dictionary = {}
@@ -13,6 +13,8 @@ signal customer_arrived
 var arrival: Tween
 var resident_id := ""
 const REACH: float = 2.4
+const STAFF_TABLE := Vector3(-1.85,0.9,-0.83)
+const FORGE := Vector3(-5.8,1.05,-2.9)
 
 func _ready() -> void:
 	super._ready()
@@ -114,6 +116,29 @@ func show_location(value: String, game) -> void:
 		body.add_child(collision)
 		resident.add_child(body)
 
+func focus_bench(kind: int) -> void:
+	var target: Vector3 = {2:STAFF_TABLE,3:Vector3(-6.5,0.9,-0.8)}.get(kind,Vector3(-4,0.9,-0.8))
+	studio_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	studio_camera.fov = [34.0,33.0,25.0,30.0][kind]
+	studio_camera.position = target + Vector3(0,2.0,0.84)
+	studio_camera.look_at(target)
+	studio_camera.make_current()
+
+func focus_forge() -> void:
+	studio_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	studio_camera.fov = 54
+	studio_camera.position = FORGE + Vector3(0.57,0.56,2.27)
+	studio_camera.look_at(FORGE + Vector3(0.95,0.04,0))
+	studio_camera.make_current()
+
+func focus_customer() -> void:
+	var counter: Vector3 = VISITOR_ROUTE.back()
+	studio_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	studio_camera.fov = 34.0
+	studio_camera.position = counter + Vector3(0,1.77,-2.65)
+	studio_camera.look_at(counter + Vector3(-0.65,1.42,0))
+	studio_camera.make_current()
+
 func move_visitor(tween: Tween, actor: Node3D, start: float, finish: float) -> void:
 	var progress := start
 	var entering := finish > start
@@ -157,7 +182,65 @@ func add_anchor(id: String, at: Vector3) -> void:
 	node.position = at
 	room.add_child(node)
 
+func station_light(at: Vector3, color: Color, power: float) -> void:
+	var light := OmniLight3D.new()
+	light.position = at
+	light.light_color = color
+	light.light_energy = power
+	light.omni_range = 1.65
+	room.add_child(light)
+
+func staff_table() -> void:
+	add_anchor("staff_bench",STAFF_TABLE+Vector3.UP*0.25)
+	add_box("RuneTable",STAFF_TABLE,Vector3(1.42,0.12,0.94),Color("563b30"))
+	for x in [-0.59,0.59]:
+		for z in [-0.33,0.33]:
+			add_box("Leg",STAFF_TABLE+Vector3(x,-0.45,z),Vector3(0.11,0.90,0.11),Color("382d26"))
+	add_box("Cloth",STAFF_TABLE+Vector3(0,0.067,0),Vector3(0.80,0.02,0.96),Color("214061"))
+	add_box("Runner",STAFF_TABLE+Vector3(0,-0.14,0.475),Vector3(0.80,0.45,0.025),Color("214061"))
+	for x in [-0.36,0.36]:
+		add_box("Gold",STAFF_TABLE+Vector3(x,-0.14,0.492),Vector3(0.026,0.45,0.01),Color("dcaa44"))
+	for i in 12:
+		var angle := TAU*i/12
+		var mark := add_box("Rune",STAFF_TABLE+Vector3(sin(angle)*0.3,0.08,cos(angle)*0.3),Vector3(0.08,0.01,0.025),Color("55e4d3"))
+		mark.rotation.y = angle
+	for i in [-1,0,1]:
+		var center := STAFF_TABLE+Vector3(i*0.5,0.30-0.09*abs(i),-0.06)
+		var crystal := add_box("Crystal",center,Vector3.ONE*(0.19 if i == 0 else 0.1),Color("55e4d3"))
+		crystal.rotation_degrees = Vector3(38,18,45)
+		crystal.material_override.emission_enabled = true
+		crystal.material_override.emission = Color("38bdc8")
+	station_light(STAFF_TABLE+Vector3.UP*0.47,Color("3cddea"),1.15)
+
+func forge_fire() -> void:
+	station_light(FORGE+Vector3(0,0,0.19),Color("ff7422"),1.1)
+	var embers := Node3D.new()
+	embers.name = "Embers"
+	room.add_child(embers)
+	embers.position = FORGE+Vector3(0,-0.13,-0.09)
+	for i in 11:
+		var flame := MeshInstance3D.new()
+		var cone := CylinderMesh.new()
+		cone.radial_segments = 5
+		cone.rings = 1
+		cone.bottom_radius = 0.078
+		cone.top_radius = 0.004
+		cone.height = 0.17+0.135*(1.0+sin(4.0*i))
+		flame.mesh = cone
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.albedo_color = Color("ffac2b") if i%2 else Color("f65a17")
+		flame.material_override = material
+		flame.position = Vector3((i-5)*0.075,cone.height*0.5,sin(i*1.3)*0.05)
+		flame.rotation.z = cos(i*2.7)*0.3
+		embers.add_child(flame)
+		var pulse := flame.create_tween().set_loops()
+		pulse.tween_property(flame,"scale:y",0.48,0.17+i*0.013)
+		pulse.tween_property(flame,"scale:y",1.0,0.22-i*0.009)
+
 func prepare_walk_room() -> void:
+	staff_table()
+	forge_fire()
 	add_anchor("customer",VISITOR_ROUTE.back() + Vector3.UP*1.45)
 	# One imported level contains the yard, grounded doorway and indoor sales area.
 	for at in [Vector3(-4,2.7,-1),Vector3(3,2.7,1),Vector3(6.7,2.7,-2)]:
@@ -180,7 +263,7 @@ func prepare_walk_room() -> void:
 	add_mesh_collisions(room)
 
 func add_mesh_collisions(node: Node) -> void:
-	if str(node.name) == "TabletopMap": return
+	if str(node.name) in ["TabletopMap","Embers"]: return
 	if node is MeshInstance3D and node.mesh:
 		var body := StaticBody3D.new()
 		body.name = "SolidGeometry"

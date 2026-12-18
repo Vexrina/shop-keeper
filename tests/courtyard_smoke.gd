@@ -71,9 +71,9 @@ func bounds_named(node: Node, terms: Array[String]) -> Array[AABB]:
 func run() -> void:
 	root.size = Vector2i(1280,720)
 	ui = load("res://scenes/main.tscn").instantiate()
-	root.add_child(ui)
 	ui.save_enabled = false
 	ui.game = State.new()
+	root.add_child(ui)
 	ui.game.phase = 1
 	ui.game.party_unlocked = true
 	ui.game.reputation = 12
@@ -156,10 +156,14 @@ func run() -> void:
 		key(KEY_ESCAPE)
 		await frames(3)
 		check(player.enabled and player.position.distance_to(at) < 0.1 and world.room.get_instance_id() == room_id and world.camera == player.camera,"Leaving crafting restores the same player's eye camera and position")
-	for id in ["inventory","upgrade","armor_bench","party","orders","customer","city","map","journal","wait"]:
+	for id in ["inventory","upgrade","staff_bench","armor_bench","party","orders","customer","city","map","journal","wait"]:
 		reachable = await approach(id)
 		check(reachable,"Management station is physically reachable in the unified level: " + id)
-		if reachable and id not in ["armor_bench","map","wait"]:
+		if reachable and id in ["armor_bench","staff_bench"]:
+			key(KEY_E)
+			check(ui.scene == "bench" and ui.bench.kind == (2 if id == "staff_bench" else 3),"Dedicated station opens the right recipe " + id)
+			key(KEY_ESCAPE)
+		elif reachable and id not in ["map","wait"]:
 			key(KEY_E)
 			check(world.room.get_instance_id() == room_id and ui.modal != "" and not player.enabled,"Opening a station interface retains the level instance: " + id)
 			key(KEY_ESCAPE)

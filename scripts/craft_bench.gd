@@ -1,74 +1,160 @@
 extends Control
-## Direct mouse manipulation: assemble three parts, hammer, then polish the surface.
 
 signal completed(kind: int, quality: int)
 signal sound_requested(kind: String)
 signal draft_changed
+
 const Stage3D = preload("res://scripts/bench_stage.gd")
-var model_view: SubViewport
+const Equipment = preload("res://scripts/equipment_catalog.gd")
+const Strokes = preload("res://scripts/craft_strokes.gd")
+const Palette = preload("res://scripts/map_theme.gd")
 const RECIPES = preload("res://scripts/campaign_state.gd").RECIPES
-var kind: int = 0
-var quality: int = 0
-var max_quality: int = 1
+const TAKE := Rect2(501,566,278,56)
+const DISCARD := Rect2(458,369,174,46)
+const KEEP := Rect2(648,369,174,46)
+const INK := Color("10201de6")
+const MAGIC := Color("85fced")
+
+var model_view: SubViewport
+var campaign
+var kind := 0
+var quality := 0
+var max_quality := 1
 var available_recipes: Array = [0,1,2]
-var processing: String = "standard"
-var stage: String = "assembly"
-var placed: Array = [false, false, false]
-var selected_part: int = -1
-var dragging: bool = false
-var pointer := Vector2.ZERO
+var processing := "standard"
+var stage := "assembly"
+var placed: Array = [false,false,false]
 var hits: Array = [0,0,0]
 var patches: Array = []
-var spark_time: float = 0.0
+var selected_part := -1
+var pending_recipe := -1
+var dragging := false
+var rubbing := false
+var pointer := Vector2.ZERO
+var spark_time := 0.0
 var spark_origin := Vector2.ZERO
-var rubbing: bool = false
-var instruction: String = "Соберите предмет: перетащите три детали на контур."
-
-var campaign
-
-func work_blocker() -> String:
-	return campaign.craft_reason(kind,quality,processing) if campaign else ""
+var instruction := ""
+var feedback := ""
+var feedback_time := 0.0
+var glow_time := 0.0
 
 func _ready() -> void:
 	model_view = Stage3D.new()
 	add_child(model_view)
 	model_view.sync(self)
-	migrate_axe_patches()
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	resized.connect(queue_redraw)
+	visibility_changed.connect(_cancel_input)
+	instruction = hint()
+
+func _cancel_input() -> void:
+	dragging = false
+	rubbing = false
+	selected_part = -1
+	pending_recipe = -1
+	feedback_time = 0.0
+	queue_redraw()
+
+func work_blocker() -> String:
+	return campaign.craft_reason(kind,quality,processing) if campaign else ""
+
+func preview() -> Dictionary:
+	return Equipment.craft_stats(RECIPES[kind], quality, processing)
 
 func local_point(value: Vector2) -> Vector2:
 	return value / size * Vector2(1280,720)
 
+func recipe_rect(index: int) -> Rect2:
+	return Rect2(296 + index * 128, 24, 126, 40)
+
+func quality_rect(index: int) -> Rect2:
+	return Rect2(658 + index * 50, 79, 48, 36)
+
+func processing_rect(index: int) -> Rect2:
+	var width := 116 if kind == 3 else 174
+	return Rect2(296 + index * width, 79, width-2, 36)
+
+func select_processing(index: int) -> bool:
+	var options := Equipment.processing_options(kind)
+	if pending_recipe >= 0 or stage != "assembly" or index < 0 or index >= options.size(): return false
+	processing = options[index]
+	changed()
+	return true
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or (campaign and not campaign.battle.is_empty()): return
+	if not event is InputEventKey or not event.pressed or event.echo or event.get_modifiers_mask() != 0: return
+	var index: int = (event.physical_keycode if event.physical_keycode else event.keycode) - KEY_1
+	if select_processing(index): get_viewport().set_input_as_handled()
+
 func slot(index: int) -> Rect2:
-	if kind == 3: return [Rect2(550,245,190,180),Rect2(740,265,100,140),Rect2(440,275,110,110)][index]
-	if kind == 0: return [Rect2(520,265,500,125), Rect2(435,245,90,170), Rect2(270,280,165,100)][index]
-	return [Rect2(900,245,135,175), Rect2(810,265,90,130), Rect2(270,285,510,100)][index]
+	return Strokes.slot(kind, index)
 
 func tray(index: int) -> Rect2:
-	return Rect2(330 + index * 205, 565, 185, 85)
+	return Strokes.tray(kind, index)
 
 func hit_position(index: int) -> Vector2:
-	if kind == 3: return Vector2(585 + index * 55,330)
-	if kind == 0: return Vector2(665 + index * 110, 330)
-	if kind == 2: return Vector2(950 + index * 22, 330)
-	return model_view.axe_strike(index,self)
+	return Strokes.RIVETS[index] if kind == 3 else Strokes.BLADE[index]
+
+func stroke() -> PackedVector2Array:
+	return Strokes.stroke(kind, stage, hits, patches)
+
+func rune_progress() -> int:
+	match stage:
+		"assembly": return -1
+		"forge": return hits.count(1)
+		"polish": return 6 - patches.size()
+	return 6
+
+func hint() -> String:
+	match stage:
+		"assembly":
+			return ["Перетащите детали на их контуры", "Насадите головку на топорище", "Вставьте кристалл в навершие", "Соберите основу, обод и умбон"][kind]
+		"forge":
+			match kind:
+				0: return "Прокуйте три метки на раскалённом клинке"
+				1: return "Ведите молот по стрелке   ·   %d/3" % hits.count(1)
+				3: return "Забейте заклёпки по краю щита"
+		"polish":
+			if kind == 0: return "Проведите оселком вдоль кромки"
+			if kind == 3: return "Поверните замок за золотую рукоять по часовой стрелке"
+		"ready": return ""
+		"finished": return ""
+	return "Ведите свет от руны к руне до кристалла"
+
+func changed(sound := "") -> void:
+	feedback_time = 0
+	instruction = hint()
+	if not sound.is_empty(): sound_requested.emit(sound)
+	draft_changed.emit()
+	queue_redraw()
+
+func warn(value: String) -> void:
+	feedback = value
+	feedback_time = 1.65
+	queue_redraw()
 
 func reset_recipe(index: int) -> void:
 	if index not in available_recipes or index < 0 or index >= RECIPES.size(): return
+	if stage != "finished" and (stage != "assembly" or placed.has(true)):
+		if index != kind:
+			_cancel_input()
+			pending_recipe = index
+			queue_redraw()
+		return
+	_start_recipe(index)
+
+func _start_recipe(index: int) -> void:
+	_cancel_input()
 	kind = index
+	processing = Equipment.normalize_processing(kind, processing)
 	stage = "assembly"
 	placed = [false,false,false]
-	selected_part = -1
-	dragging = false
-	rubbing = false
-	spark_time = 0.0
+	spark_time = 0
 	hits = [0,0,0]
 	patches = []
-	instruction = "Перетащите детали на контур — или выберите деталь и нажмите на её место."
-	draft_changed.emit()
-	queue_redraw()
+	changed()
 
 func export_draft() -> Dictionary:
 	if stage == "finished": return {}
@@ -77,220 +163,382 @@ func export_draft() -> Dictionary:
 	return {"kind":kind,"quality":quality,"processing":processing,"stage":stage,"placed":placed.duplicate(),"hits":hits.duplicate(),"patches":points}
 
 func restore_draft(data: Dictionary) -> void:
-	var index: int = int(data.get("kind",0))
+	var index := int(data.get("kind",0))
 	if index not in available_recipes or index < 0 or index >= RECIPES.size(): return
-	if str(data.get("stage","assembly")) == "finished": return
-	if data.get("placed",[]).size() != 3 or data.get("hits",[]).size() != 3: return
+	var step := str(data.get("stage","assembly"))
+	if step not in ["assembly","forge","polish","ready"]: return
+	for key in ["placed","hits"]:
+		if not data.get(key) is Array or data[key].size() != 3: return
+	if not data.get("patches",[]) is Array: return
+	var points: Array = data.get("patches",[])
+	if step == "polish" and (points.is_empty() or points.size() > 3): return
+	var marks: Array = []
+	for point in points:
+		if not point is Array or point.size() != 2: return
+		if not (point[0] is int or point[0] is float) or not (point[1] is int or point[1] is float): return
+		marks.append(Vector2(point[0],point[1]))
+	_cancel_input()
 	kind = index
 	quality = clampi(int(data.get("quality",0)),0,maxi(0,max_quality-1))
-	processing = "reinforced" if data.get("processing", "standard") == "reinforced" else "standard"
-	stage = str(data.get("stage","assembly"))
-	if stage not in ["assembly","forge","polish","ready"]: stage = "assembly"
+	processing = Equipment.normalize_processing(kind, str(data.get("processing","standard")))
+	stage = step
 	placed = data.placed.duplicate()
-	hits = data.hits.duplicate()
+	hits = data.hits.map(func(value): return int(value == 1))
+	if kind in [1,2]:
+		var count := hits.count(1)
+		for i in 3: hits[i] = int(i < count)
 	patches = []
-	for point in data.get("patches",[]):
-		if point is Array and point.size() == 2: patches.append(Vector2(float(point[0]),float(point[1])))
-	migrate_axe_patches()
-	selected_part = -1
-	dragging = false
-	rubbing = false
-	instruction = {"assembly":"Добавьте детали на подсвеченные места.","forge":"По одному удару по каждой отметке.","polish":"Проведите оселком по тёмным следам.","ready":"Готово. Заберите предмет с верстака."}[stage]
+	spark_time = 0
+	if stage == "assembly" and _assembled():
+		_begin_work()
+	elif stage == "forge" and hits.count(1) == 3:
+		_begin_finish()
+	elif stage == "polish":
+		# Старые черновики v7 хранят следы оселка. Для других инструментов важен остаток работы.
+		if kind == 0:
+			for mark in marks:
+				var old_index := [Vector2(665,330), Vector2(775,330), Vector2(885,330)].find(mark)
+				patches.append(hit_position(old_index) if old_index >= 0 else mark)
+		elif kind == 1:
+			stage = "forge"
+			for i in 3: hits[i] = int(i < 3 - marks.size())
+		else:
+			patches = Strokes.finish_points(kind).slice(3 - marks.size())
+	instruction = hint()
 	queue_redraw()
 
-func migrate_axe_patches() -> void:
-	if kind != 1 or stage != "polish" or not model_view: return
-	for index in 3:
-		var old_mark := Vector2(900 + index * 32, 320 + (index % 2) * 15)
-		var remaining := patches.find(old_mark)
-		if remaining >= 0: patches[remaining] = hit_position(index)
+func _assembled() -> bool:
+	for i in Strokes.PARTS[kind]:
+		if not placed[i]: return false
+	return true
+
+func _begin_work() -> void:
+	stage = "forge"
+	placed.fill(true)
+	hits.fill(0)
+
+func _begin_finish() -> void:
+	patches = Strokes.finish_points(kind)
+	stage = "ready" if patches.is_empty() else "polish"
 
 func place_part(index: int, position: Vector2) -> bool:
-	if work_blocker() != "": return false
-	if stage != "assembly" or index < 0 or index > 2 or placed[index]: return false
+	if stage != "assembly" or index not in Strokes.PARTS[kind] or placed[index]: return false
+	if work_blocker() != "" or pending_recipe >= 0: return false
 	if not slot(index).has_point(position):
-		instruction = "Эта деталь подходит к подсвеченному контуру."
-		queue_redraw()
+		warn("Совместите деталь с подсвеченным контуром")
 		return false
 	placed[index] = true
 	selected_part = -1
-	sound_requested.emit("place")
-	if placed.all(func(value): return value):
-		stage = "forge"
-		instruction = "Молот: по одному удару по каждой из трёх отметок."
-	else: instruction = "Деталь на месте. Добавьте остальные."
-	draft_changed.emit()
-	queue_redraw()
+	if _assembled(): _begin_work()
+	changed("place")
 	return true
 
+func _spark(position: Vector2) -> void:
+	spark_origin = position
+	spark_time = 0.32
+
 func hammer(position: Vector2) -> bool:
-	if work_blocker() != "": return false
-	if stage != "forge": return false
-	for index in 3:
-		if position.distance_to(hit_position(index)) <= 22 and int(hits[index]) < 1:
-			hits[index] = int(hits[index]) + 1
-			spark_origin = hit_position(index)
-			spark_time = 0.25
-			sound_requested.emit("hammer")
-			if hits.all(func(value): return int(value) >= 1):
-				stage = "polish"
-				patches = []
-				for i in 3: patches.append(hit_position(i))
-				instruction = "Оселок: зажмите левую кнопку и ведите по тёмным следам на поверхности."
-			draft_changed.emit()
-			queue_redraw()
+	if stage != "forge" or kind not in [0,3] or pending_recipe >= 0 or work_blocker() != "": return false
+	for i in 3:
+		if not hits[i] and position.distance_to(hit_position(i)) <= 25:
+			hits[i] = 1
+			_spark(hit_position(i))
+			if hits.count(1) == 3: _begin_finish()
+			changed("hammer")
 			return true
 	return false
 
 func polish(position: Vector2) -> bool:
-	if work_blocker() != "": return false
-	if stage != "polish": return false
-	var count_before: int = patches.size()
-	patches = patches.filter(func(patch): return position.distance_to(patch) > 30)
-	if count_before != patches.size():
-		sound_requested.emit("polish")
-		if patches.is_empty():
-			stage = "ready"
-			instruction = "Готово. Заберите предмет с верстака."
-		draft_changed.emit()
-		queue_redraw()
-		return true
-	return false
+	if kind != 0 or stage != "polish" or pending_recipe >= 0 or work_blocker() != "": return false
+	var count_before := patches.size()
+	patches = patches.filter(func(patch): return position.distance_to(patch) > 31)
+	if count_before == patches.size(): return false
+	if patches.is_empty(): stage = "ready"
+	changed("polish")
+	return true
+
+func _start_stroke() -> void:
+	var path := stroke()
+	if path.is_empty(): return
+	rubbing = pointer.distance_to(path[0]) <= (39 if kind == 1 else 28)
+	if not rubbing: warn(["", "Начните с хвоста стрелки", "Начните со светящейся руны", "Потяните золотую рукоять"][kind])
+
+func _continue_stroke() -> void:
+	if work_blocker() != "":
+		rubbing = false
+		return
+	var path := stroke()
+	if path.is_empty(): return
+	if not Strokes.on_path(kind, path, pointer):
+		rubbing = false
+		warn(["", "Ведите молот вдоль топорища", "Следуйте по световой нити", "Ведите рукоять по дуге"][kind])
+		return
+	if pointer.distance_to(path[1]) > (16 if kind == 3 else 25): return
+	_spark(path[1])
+	if stage == "forge":
+		hits[hits.count(1)] = 1
+		if hits.count(1) == 3: _begin_finish()
+	else:
+		patches.pop_front()
+		if patches.is_empty(): stage = "ready"
+	if kind == 1 or stage == "ready": rubbing = false
+	changed(["","hammer","done","place"][kind])
 
 func take_item() -> bool:
-	if work_blocker() != "": return false
-	if stage != "ready": return false
+	if stage != "ready" or pending_recipe >= 0: return false
+	if not work_blocker().is_empty():
+		instruction = "Проверьте запас материалов и заберите предмет."
+		draft_changed.emit()
+		queue_redraw()
+		return false
 	stage = "finished"
-	instruction = "Работа завершена. Предмет отправлен на склад."
+	instruction = ""
 	completed.emit(kind, quality)
 	queue_redraw()
 	return true
 
+func _press() -> void:
+	if pending_recipe >= 0:
+		if DISCARD.has_point(pointer): _start_recipe(pending_recipe)
+		elif KEEP.has_point(pointer): _cancel_input()
+		return
+	for index in RECIPES.size():
+		if recipe_rect(index).has_point(pointer):
+			if index not in available_recipes: warn("Сначала установите бронный верстак")
+			else: reset_recipe(index)
+			return
+	if stage == "assembly":
+		for index in Equipment.processing_options(kind).size():
+			if processing_rect(index).has_point(pointer):
+				select_processing(index)
+				return
+		for index in max_quality:
+			if quality_rect(index).has_point(pointer):
+				quality = index
+				changed()
+				return
+	if stage == "ready":
+		if TAKE.has_point(pointer): take_item()
+		return
+	if work_blocker() != "": return
+	if stage == "assembly":
+		if selected_part >= 0 and slot(selected_part).has_point(pointer):
+			place_part(selected_part,pointer)
+			return
+		for i in Strokes.PARTS[kind]:
+			if tray(i).has_point(pointer) and not placed[i]:
+				selected_part = i
+				dragging = true
+				queue_redraw()
+				return
+	elif stage == "forge" and kind in [0,3]: hammer(pointer)
+	elif stage == "polish" and kind == 0:
+		rubbing = true
+		polish(pointer)
+	else: _start_stroke()
+
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
+		var previous := pointer
 		pointer = local_point(event.position)
-		if rubbing: polish(pointer)
+		if rubbing:
+			if kind == 0:
+				for point in patches.duplicate():
+					if Geometry2D.get_closest_point_to_segment(point,previous,pointer).distance_to(point) <= 31: polish(point)
+			else: _continue_stroke()
 		queue_redraw()
 	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT: return
 	pointer = local_point(event.position)
 	if event.pressed:
-		for index in RECIPES.size():
-			if Rect2(250 + index * 155,110,145,38).has_point(pointer):
-				reset_recipe(index)
-				return
-		if stage == "assembly":
-			for index in 2:
-				if Rect2(280 + index * 325,185,310,32).has_point(pointer):
-					processing = "standard" if index == 0 else "reinforced"
-					draft_changed.emit()
-					queue_redraw()
-					return
-		for index in max_quality:
-			if Rect2(900,116 + index * 36,100,30).has_point(pointer) and stage == "assembly":
-				quality = index
-				draft_changed.emit()
-				queue_redraw()
-				return
-		if work_blocker() != "": return
-		match stage:
-			"assembly":
-				if selected_part >= 0 and slot(selected_part).has_point(pointer):
-					place_part(selected_part, pointer)
-					return
-				for index in 3:
-					if tray(index).has_point(pointer) and not placed[index]:
-						selected_part = index
-						dragging = true
-						queue_redraw()
-			"forge": hammer(pointer)
-			"polish":
-				rubbing = true
-				polish(pointer)
-			"ready":
-				if Rect2(515,562,270,52).has_point(pointer): take_item()
+		_press()
 	else:
+		if rubbing and kind != 0: _continue_stroke()
 		rubbing = false
 		if dragging:
 			dragging = false
-			place_part(selected_part, pointer)
-
-func _process(delta: float) -> void:
-	if model_view:
-		model_view.sync(self)
-	if spark_time > 0:
-		spark_time = maxf(0, spark_time - delta)
+			if not tray(selected_part).has_point(pointer): place_part(selected_part, pointer)
 		queue_redraw()
 
-func label_at(value: String, position: Vector2, font_size: int = 17, color: Color = Color("eadbc1")) -> void:
-	draw_string(ThemeDB.fallback_font, position, value, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
+func _process(delta: float) -> void:
+	if not is_visible_in_tree(): return
+	if model_view: model_view.sync(self)
+	if spark_time > 0 or feedback_time > 0 or kind == 2:
+		glow_time += delta
+		spark_time = maxf(0, spark_time - delta)
+		feedback_time = maxf(0, feedback_time - delta)
+		queue_redraw()
+
+func label_at(value: String, center: Vector2, font_size := 17, color := Palette.IVORY) -> void:
+	var font := ThemeDB.fallback_font
+	var origin := center + Vector2(-font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x/2, font_size*0.32)
+	draw_string_outline(font, origin, value, HORIZONTAL_ALIGNMENT_LEFT,-1,font_size,4, Color("101b1aab"))
+	draw_string(font, origin, value, HORIZONTAL_ALIGNMENT_LEFT,-1,font_size,color)
+
+func caption(value: String, center: Vector2, font_size: int, color := Palette.IVORY) -> void:
+	if value.is_empty(): return
+	var width := ThemeDB.fallback_font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x + 32
+	var bounds := Vector2(width,font_size+12)
+	draw_rect(Rect2(center-bounds/2,bounds),Color("0c1a18c9"))
+	label_at(value,center,font_size,color)
+
+func draw_option(rect: Rect2, title: String, selected := false, enabled := true) -> void:
+	var hover := enabled and rect.has_point(pointer) and pending_recipe < 0
+	draw_rect(rect, Color("334d41ed") if hover or selected else INK)
+	if selected or hover: draw_rect(Rect2(rect.position.x,rect.end.y-3,rect.size.x,3),Palette.GOLD)
+	var text_color := Palette.GOLD if selected or hover else Palette.IVORY
+	label_at(title, rect.get_center(), 16, text_color if enabled else Color("98a59c"))
+
+func draw_recipe() -> void:
+	for i in RECIPES.size():
+		var title: String = RECIPES[i].name
+		if i not in available_recipes: title += " · закрыт"
+		draw_option(recipe_rect(i), title, i == kind, i in available_recipes)
+	var stats := preview()
+	var cost: Vector2i = stats.cost
+	var supplies := "Железо ×%d    Дерево ×%d" % [cost.x,cost.y]
+	if campaign: supplies = "Железо %d из %d    Дерево %d из %d" % [cost.x,campaign.iron,cost.y,campaign.wood]
+	var line := "%s    ·    %d ч    ·    Сила %d    ·    Цена %d зол." % [supplies,stats.hours,stats.power,stats.price]
+	var y := 149
+	if stage == "assembly":
+		var options := Equipment.processing_options(kind)
+		for i in options.size():
+			var title: String = Equipment.VARIANTS[options[i]]
+			draw_option(processing_rect(i), "%d  %s" % [i+1, title], processing == options[i])
+		for i in max_quality: draw_option(quality_rect(i), "Q%d" % (i+1), i == quality)
+	else:
+		if not campaign or (campaign.unread_reports == 0 and campaign.expeditions.is_empty()): y = 96
+		line = "%s · Q%d    ·    " % [Equipment.VARIANTS[processing], quality+1] + line
+	caption(line,Vector2(640,y),16)
+	if kind == 3: caption(Equipment.SHIELD_EFFECTS[processing],Vector2(640,y+27),15,Palette.GOLD)
+
+func _arrow(start: Vector2, end: Vector2, color: Color) -> void:
+	var axis := start.direction_to(end)
+	var normal := axis.orthogonal()
+	draw_line(start,end-axis*6, Color("132321bf"),8,true)
+	draw_line(start,end-axis*6,color,3,true)
+	draw_colored_polygon(PackedVector2Array([end,end-axis*15+normal*8,end-axis*15-normal*8]),color)
+
+func _handle(center: Vector2, radius: float, color: Color) -> void:
+	draw_circle(center, radius+3, Color("132321bb"),true,-1,true)
+	draw_arc(center,radius,0,TAU,48,color,2.5,true)
+	draw_circle(center,4,color,true,-1,true)
+
+func _draw_assembly() -> void:
+	for i in Strokes.PARTS[kind]:
+		if placed[i]: continue
+		var rect := tray(i)
+		var active: bool = selected_part == i or rect.has_point(pointer)
+		label_at(Strokes.NAMES[kind][i],Vector2(rect.get_center().x,rect.end.y-15),15,Palette.GOLD if active else Palette.IVORY)
+		if selected_part == i or Strokes.PARTS[kind].size() == 1:
+			var target := slot(i)
+			if kind == 2:
+				draw_arc(target.get_center(),34+sin(glow_time*4)*3,0,TAU,48,MAGIC,3,true)
+			else:
+				for corner in [Vector2.ZERO,Vector2.RIGHT,Vector2.DOWN,Vector2.ONE]:
+					var anchor: Vector2 = target.position + target.size * corner
+					var sign_axis: Vector2 = Vector2.ONE - corner*2
+					draw_line(anchor,anchor+sign_axis*Vector2(19,0),Palette.GOLD,3,true)
+					draw_line(anchor,anchor+sign_axis*Vector2(0,19),Palette.GOLD,3,true)
+	if kind == 1: _arrow(Vector2(927,330),Vector2(843,330),Palette.GOLD)
+
+func _draw_runes() -> void:
+	var count := rune_progress()
+	var pulse := (sin(glow_time*4.5)+1.0)*0.5
+	if stage in ["forge","polish"]:
+		for i in 6:
+			var a: Vector2 = Strokes.RUNES[i]
+			var b: Vector2 = Strokes.RUNES[i+1]
+			var offset := a.direction_to(b) * 29
+			var color := MAGIC if i < count else Color("e2be8552")
+			draw_line(a+offset,b-offset,Color(color,0.12),10,true)
+			draw_line(a+offset,b-offset,color,2,true)
+			if i == count:
+				var tip := a.lerp(b, 0.6)
+				_arrow(a+offset,tip, Palette.GOLD)
+				if rubbing: draw_line(a,pointer,MAGIC,3,true)
+	for i in 6:
+		var at: Vector2 = Strokes.RUNES[i]
+		var color := MAGIC if i <= count else Palette.GOLD
+		if i == count and stage in ["forge","polish"]:
+			draw_arc(at,30+pulse*5,0,TAU,48,MAGIC,3,true)
+		var glyph: PackedVector2Array = [
+			[Vector2(0,14),Vector2(0,-14),Vector2(10,-5),Vector2(0,2)],
+			[Vector2(0,14),Vector2(0,-14),Vector2(-10,1),Vector2(10,1),Vector2(0,-14)],
+			[Vector2(-10,-13),Vector2(-10,12),Vector2(10,-12),Vector2(10,13)],
+			[Vector2(-9,-12),Vector2(9,12),Vector2(9,-12),Vector2(-9,12),Vector2(-9,-12)],
+			[Vector2(-10,6),Vector2(0,-13),Vector2(10,6),Vector2(-10,6),Vector2(0,13),Vector2(10,6)],
+			[Vector2(-10,-12),Vector2(0,0),Vector2(10,-12),Vector2(0,0),Vector2(0,14)],
+		][i]
+		draw_polyline(Transform2D(0,at)*glyph,color,2.6,true)
+	var crystal: Vector2 = Strokes.RUNES.back()
+	if stage != "assembly":
+		for i in 5: draw_circle(crystal,22+i*6+pulse*5,Color(MAGIC,0.055))
+		if stage == "ready":
+			for i in 20:
+				var direction := Vector2.from_angle(glow_time*0.55+TAU*i/20.0)
+				var scale := 39 + 38 * fmod(glow_time + i*0.31, 1.0)
+				draw_circle(crystal+direction*scale,2.5,Color(MAGIC,1.0-(scale-39)/42))
+
+func _draw_work() -> void:
+	if stage == "forge" and kind in [0,3]:
+		for i in 3:
+			var at := hit_position(i)
+			if not hits[i]: _handle(at,22,Palette.GOLD)
+			elif kind == 0: draw_arc(at,16,0,TAU,36,Palette.SAGE,2,true)
+	elif stage == "forge" and kind == 1:
+		var path := stroke()
+		_handle(path[0],22,Palette.GOLD)
+		_arrow(path[0]+Vector2.LEFT*26,path[1],Palette.GOLD)
+		if rubbing: draw_circle(pointer,11,Palette.IVORY)
+	elif stage == "polish" and kind == 0:
+		for point in patches:
+			draw_circle(point, 11, Color("493c31"))
+			draw_line(point + Vector2(-7,1),point + Vector2(7,-2),Palette.GOLD,3,true)
+		if Rect2(464,290,648,120).has_point(pointer):
+			draw_rect(Rect2(pointer+Vector2(-24,4),Vector2(48,17)),Color("7d8582"))
+			draw_rect(Rect2(pointer+Vector2(-24,4),Vector2(48,4)),Color("becac5"))
+	elif stage == "polish" and kind == 3:
+		var start := stroke()[0]
+		var target := Strokes.BOSS
+		if rubbing: start = target + target.direction_to(pointer)*Strokes.HANDLE_RADIUS
+		draw_arc(target,Strokes.HANDLE_RADIUS,(start-target).angle(),deg_to_rad(30),48,INK,8,true)
+		draw_arc(target,Strokes.HANDLE_RADIUS,(start-target).angle(),deg_to_rad(30),48,Palette.GOLD,3,true)
+		for point in patches:
+			draw_circle(point,7,INK)
+			draw_circle(point,5,Palette.GOLD)
+		draw_line(target,start,Color("58412d"),13,true)
+		draw_line(target,start,Palette.GOLD,7,true)
+		_handle(start,14,Palette.GOLD)
+		_arrow(start + (start-target).normalized().rotated(PI/2)*15, start + (start-target).normalized().rotated(PI/2)*36,Palette.GOLD)
+	if spark_time > 0:
+		var tint := MAGIC if kind == 2 else Palette.GOLD
+		for i in 14:
+			var direction := Vector2.from_angle(i * 2.4)
+			var start := spark_origin + direction * (12+(0.32-spark_time)*(120+i*4))
+			draw_line(start,start+direction*7,Color(tint,spark_time*3),2,true)
 
 func _draw() -> void:
-	draw_set_transform(Vector2.ZERO, 0, size / Vector2(1280,720))
+	draw_set_transform(Vector2.ZERO,0,size/Vector2(1280,720))
+	draw_rect(Rect2(0,0,1280,653),Color("0a1a1b50"))
+	draw_recipe()
 	if stage == "assembly":
-		for i in 3:
-			if not placed[i]: draw_style_box(plaque(Color("302f24")),tray(i))
+		for i in Strokes.PARTS[kind]:
+			if not placed[i]: draw_rect(tray(i), INK)
 	if model_view: draw_texture_rect(model_view.get_texture(),Rect2(0,0,1280,720),false)
-	for index in RECIPES.size():
-		var rect := Rect2(250 + index * 155,110,145,38)
-		draw_style_box(plaque(Color("ba9960") if index == kind else Color("514632")), rect)
-		label_at(str(RECIPES[index].name) + (" · закрыт" if index not in available_recipes else ""), rect.position + Vector2(8,26), 16, Color("211b14") if index == kind else Color("e0cfad"))
-	for index in max_quality:
-		var rect := Rect2(900,116 + index * 36,100,30)
-		draw_style_box(plaque(Color("ba9960") if index == quality else Color("514632")), rect)
-		label_at("Q%d" % (index + 1), rect.position + Vector2(28,21), 16)
-	var recipe: Dictionary = RECIPES[kind]
-	draw_style_box(plaque(Color("302f24")),Rect2(265,151,750,31))
-	label_at("%d железа · %d дерева · %d ч. · Сила %d · Цена %d" % [int(recipe.iron) * (quality+1) + (1 if processing == "reinforced" else 0), int(recipe.wood) * (quality+1), int(recipe.hours) + quality, int(recipe.power)+quality*3+(2 if processing == "reinforced" else 0),int(recipe.price)+quality*24+(10 if processing == "reinforced" else 0)], Vector2(280,174), 16)
-	for index in 2:
-		var rect := Rect2(280 + index * 325,185,310,32)
-		var chosen: bool = (processing == "standard") == (index == 0)
-		draw_style_box(plaque(Color("ba9960") if chosen else Color("514632")),rect)
-		label_at("Обычная обработка" if index == 0 else "Усиленная: +1 железо, +2 сила, +10 цена",rect.position+Vector2(7,21),13)
-	if stage == "assembly":
-		for index in 3:
-			if not placed[index]:
-				var rect: Rect2 = slot(index)
-				draw_rect(rect, Color(0.9,0.74,0.41,0.06))
-				draw_rect(rect, Color(0.9,0.74,0.41,0.55 if selected_part == index else 0.18), false, 1)
-			var rect: Rect2 = tray(index)
-			if not placed[index]:
-				label_at((["Основа", "Обод", "Умбон"] if kind == 3 else ["Клинок / навершие", "Крепление", "Рукоять"])[index], rect.position + Vector2(10,74), 13)
-		if selected_part >= 0:
-			label_at("Перенесите деталь на её место", pointer + Vector2(10,-12), 14)
-	elif stage == "forge":
-		for index in 3:
-			var position: Vector2 = hit_position(index)
-			draw_circle(position, 22, Color(0.9,0.68,0.3,0.12))
-			draw_arc(position, 22, 0, TAU, 40, Color("d2ae66") if int(hits[index]) < 1 else Color("8ba56b"), 1.5, true)
-			label_at(str(maxi(0,1-int(hits[index]))), position + Vector2(-5,6), 18)
-	elif stage == "polish":
-		for position in patches:
-			draw_circle(position, 10, Color(0.12,0.15,0.13,0.72))
-			draw_line(position - Vector2(6,2),position + Vector2(9,2),Color("64452e"),3,true)
-	elif stage == "ready":
-		draw_style_box(plaque(Color("b9965c")), Rect2(515,562,270,52))
-		label_at("Забрать предмет", Vector2(565,595), 20, Color("2a2016"))
-	if spark_time > 0:
-		for index in 12:
-			var direction := Vector2.from_angle(float(index) * 0.87)
-			draw_line(spark_origin + direction * 8, spark_origin + direction * (20 + spark_time * 100), Color(1,0.73,0.27,spark_time*4), 2,true)
-	if Rect2(230,220,840,215).has_point(pointer):
-		if stage == "forge":
-			draw_line(pointer+Vector2(14,9),pointer+Vector2(39,49),Color("79502c"),7,true)
-			draw_colored_polygon(PackedVector2Array([pointer+Vector2(-10,0),pointer+Vector2(19,-9),pointer+Vector2(28,7),pointer+Vector2(-1,17)]),Color("a0a59c"))
-		elif stage == "polish":
-			draw_style_box(plaque(Color("a49a7c")),Rect2(pointer-Vector2(15,8),Vector2(38,17)))
-	draw_style_box(plaque(Color("282b22")), Rect2(225,455,830,58))
+	if kind == 2: _draw_runes()
+	if stage == "assembly": _draw_assembly()
+	else: _draw_work()
 	var blocker := work_blocker()
-	label_at(instruction if blocker.is_empty() else blocker, Vector2(245,480), 16, Color("eadbc1") if blocker.is_empty() else Color("ffae99"))
-	if campaign:
-		var cost: Vector2i = campaign.material_cost(kind,quality,processing)
-		label_at("В наличии / нужно     Железо: %d / %d     Дерево: %d / %d" % [campaign.iron,cost.x,campaign.wood,cost.y], Vector2(245,502), 15)
-
-func plaque(color: Color) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = color
-	style.border_color = Color("a58a56")
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(3)
-	return style
+	if stage == "ready": draw_option(TAKE, "Забрать предмет", true, blocker.is_empty())
+	var message := instruction if feedback_time <= 0 else feedback
+	if blocker != "": message = blocker
+	if pending_recipe < 0:
+		var y := 531 if stage == "ready" or (stage == "assembly" and kind != 1) else 577
+		caption(message,Vector2(640,y),19,Palette.IVORY if blocker.is_empty() and feedback_time <= 0 else Palette.CORAL)
+	else:
+		draw_rect(Rect2(0,0,1280,653),Color("09141296"))
+		draw_rect(Rect2(380,285,520,154),INK)
+		label_at("Разобрать изделие и сменить рецепт?",Vector2(640,322),21)
+		label_at("Материалы ещё не списаны",Vector2(640,350),16,Palette.SAGE)
+		draw_option(DISCARD,"Разобрать")
+		draw_option(KEEP,"Продолжить",true)
