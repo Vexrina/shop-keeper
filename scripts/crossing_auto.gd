@@ -3,6 +3,7 @@ extends RefCounted
 const Tactical = preload("res://scripts/tactical_rules.gd")
 const Field = preload("res://scripts/crossing_battle.gd")
 const Captains = preload("res://scripts/crossing_captains.gd")
+const Region = preload("res://scripts/region_slice.gd")
 
 const ROUND_LIMIT := 20
 
@@ -23,7 +24,9 @@ static func _health(board: Dictionary) -> int:
 	return total
 
 static func _shortage(trip: Dictionary) -> bool:
-	return trip.food <= 0 or trip.water <= 0 or trip.hunger > 0 or trip.thirst > 0
+	var plan := Region.itinerary(trip.road_id,0,Region.RESCUE)
+	var remaining := int(plan.provisions) - Region.supply_checks(trip.elapsed)
+	return trip.hunger > 0 or trip.thirst > 0 or mini(trip.food,trip.water) < remaining
 
 static func _porter(board: Dictionary, trip: Dictionary) -> String:
 	if _shortage(trip): return ""

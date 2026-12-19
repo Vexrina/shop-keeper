@@ -183,6 +183,18 @@ func test_shields() -> void:
 	await click(board.execute)
 	check(not board.chart.targets.has(19) and board.battle.ap == 1,"Bonus spent")
 	b = start("pier","light")
+	b.units[0].cell = 46
+	b.travellers.passenger_b.cell = 39
+	await mount(b)
+	await select(38)
+	check(board.chart.selection.path == [37,38],"Preview avoids fire on cell 47")
+	board.execute_selected()
+	var movement: Tween = board.chart.animations.borin
+	movement.pause()
+	movement.custom_step(0.22)
+	check(board.chart.actors.borin.position.is_equal_approx(board.chart.location(37)) and b.units[0].hp == 12,
+		"Light shield follows the safe step shown in the preview")
+	b = start("pier","light")
 	b.units[0].cell = Field.ROPE
 	b.units[1].cell = 33
 	await mount(b)

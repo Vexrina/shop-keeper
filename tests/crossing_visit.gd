@@ -75,6 +75,7 @@ func inspect_shield(visit: Visit, first: Dictionary, dented: bool) -> void:
 	check(shield.get_meta("item_id") == first.id and shield.get_meta("processing") == first.processing,"First shield ID and processing")
 	check(shield.get_meta("quality") == first.quality and shield.find_children("QualityMark*","MeshInstance3D",true,false).size() == first.quality,"Original quality marks")
 	check(shield.get_meta("model_path").ends_with("shield_reinforced.glb") == (first.processing == "reinforced"),"Correct local mesh")
+	check(shield.get_meta("visual_variant") == first.processing and shield.has_node("LightShieldBand") == (first.processing == "light"),"Same shield markings as the shop")
 	var damage := shield.get_node_or_null("DentedBrace") as MeshInstance3D
 	check((damage != null) == dented,"Dent belongs only to reinforced full rescue")
 	if damage:

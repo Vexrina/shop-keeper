@@ -35,6 +35,7 @@ var warning: PanelContainer
 var pending: Dictionary
 var roster := {}
 var plans_panel: VBoxContainer
+var plans_dirty := true
 var fight_menu: VBoxContainer
 var rounds: Label
 var objective: Label
@@ -129,6 +130,7 @@ func build() -> void:
 	hero.mouse_filter = MOUSE_FILTER_IGNORE
 	place(hero,Vector2.DOWN,Rect2(24,-121,256,106))
 	portrait = Portrait.new()
+	update_portrait(battle.units[int(battle.active)])
 	hero.add_child(portrait)
 	place(portrait,Vector2.ZERO,Rect2(0,0,72,108))
 	status = label(hero,"",22)
@@ -207,6 +209,7 @@ func toggle_menu() -> void:
 
 func toggle_plans() -> void:
 	fight_menu.get_parent().hide()
+	if not plans_panel.get_parent().visible and plans_dirty: update_plans()
 	plans_panel.get_parent().visible = not plans_panel.get_parent().visible
 	sync_overlay()
 
@@ -247,22 +250,32 @@ func refresh() -> void:
 		return
 	var active: Dictionary = battle.units[int(battle.active)]
 	var crossing := Rules.is_crossing(battle)
-	var plans := Rules.forecast(battle)
 	camera_tips.visible = show_camera_help
-	chart.show_turn(battle,plans,Rules.actions(battle))
+	chart.show_turn(battle,Rules.forecast(battle),Rules.actions(battle))
 	rounds.text = ("ТРЕНИРОВКА    /    " if practice else "")+"РАУНД  %d" % battle.round
 	objective.text = "Одолейте дозор"
 	if crossing:
-		objective.text = "На борту %d/3    ·    %s" % [Field.aboard(battle).size(),"К канату" if Field.aboard(battle).size() == 3 else "Защитите путь к парому"]
+		var count := Field.aboard(battle).size()
+		objective.text = "На борту %d/3    ·    %s" % [count,"К канату" if count == 3 else "Защитите путь к парому"]
 	status.text = active.name
-	portrait.person = active
-	portrait.equipment = active.equipment_items
+	update_portrait(active)
 	bars.queue_redraw()
 	pickup.visible = crossing and Rules.legal(battle,"take_tools",Field.TOOLS)
 	sail.visible = crossing and Rules.legal(battle,"depart",Field.ROPE)
 	execute.hide()
 	details.hide()
 	hints.hide()
+	plans_dirty = true
+	if plans_panel.get_parent().visible: update_plans()
+
+func update_portrait(active: Dictionary) -> void:
+	if is_same(portrait.person,active): return
+	portrait.person = active
+	portrait.equipment = active.equipment_items
+
+func update_plans() -> void:
+	plans_dirty = false
+	var crossing := Rules.is_crossing(battle)
 	for child in plans_panel.get_children():
 		plans_panel.remove_child(child)
 		child.queue_free()
@@ -274,8 +287,8 @@ func refresh() -> void:
 		if shield != "": gear += "  ·  %s щит" % Equipment.VARIANTS[shield]
 		label(plans_panel,"%s  ·  %s   %d зд.     %s" % [unit.name,coord(unit.cell),unit.hp,gear],15)
 	if crossing:
-		show_passengers(plans)
-		show_patrol(plans)
+		show_passengers(chart.forecast)
+		show_patrol(chart.forecast)
 		label(plans_panel,"Канат  ·  %s      %s" % [coord(Field.ROPE),tools_message()],14,Palette.GOLD)
 	var hint := label(plans_panel,"Высота +1 к удару вниз    ·    Кусты −1 к урону\nВязкая земля 2 ОД    ·    Огонь −2 зд.",14,TEAL)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

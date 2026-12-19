@@ -24,6 +24,7 @@ const MUTED = Color("79664c")
 const GOLD = Color("805124")
 const RED = Color("a2482f")
 const GREEN = Color("51673f")
+const SAVE_WARNING := "Сохранение не загрузилось. Автосохранение отключено. Начать заново можно в летописи."
 var game = State.new()
 var page: int = 0
 var recipe: int = 0
@@ -153,7 +154,7 @@ func illustration(location: int) -> void:
 func confirm_restart() -> void:
 	var dialog := ConfirmationDialog.new()
 	dialog.title = "Новая кампания"
-	dialog.dialog_text = "Начать новую кампанию? Сохранение версии 0.2 будет заменено."
+	dialog.dialog_text = "Начать новую кампанию? Текущее сохранение будет заменено."
 	dialog.ok_button_text = "Начать заново"
 	dialog.cancel_button_text = "Отмена"
 	dialog.confirmed.connect(func():
@@ -188,7 +189,7 @@ func render() -> void:
 	sidebar.add_theme_constant_override("separation", 10)
 	outer.add_child(sidebar)
 	text(sidebar, "УГОЛЬ\nИ СЛАВА", 28, GOLD)
-	text(sidebar, "АРБРОД  /  0.2.0", 13, MUTED)
+	text(sidebar, "АРБРОД  /  " + str(ProjectSettings.get_setting("application/config/version","")), 13, MUTED)
 	var separator := HSeparator.new()
 	sidebar.add_child(separator)
 	var titles: Array = ["01   Кампания", "02   Мастерская", "03   Торговля", "04   Город", "05   Отряды", "06   Экспедиции", "07   Летопись"]
@@ -233,11 +234,13 @@ func render() -> void:
 		5: expeditions_page()
 		6: logbook()
 	var footer := card(shell)
-	var toast := text(footer, message, 15, GOLD)
+	var notice := SAVE_WARNING if game.save_blocked() else message
+	var toast := text(footer, notice, 15, GOLD)
 	toast.max_lines_visible = 2
 	toast.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	toast.tooltip_text = message
-	text(footer, "Время идёт только при действиях · Смерть и утрата экипировки постоянны · Автосохранение", 12, MUTED)
+	toast.tooltip_text = notice
+	if not game.save_blocked():
+		text(footer, "Время идёт только при действиях · Смерть и утрата экипировки постоянны · Автосохранение", 12, MUTED)
 
 func render_embedded() -> void:
 	if page == 4:

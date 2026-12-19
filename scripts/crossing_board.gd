@@ -380,6 +380,7 @@ func sync_pieces() -> void:
 		if not actors.has(id):
 			actors[id] = create_actor(unit)
 			actors[id].position = pos
+			actors[id].set_meta("hp",unit.hp)
 		var actor: Node3D = actors[id]
 		var previous: int = actor.get_meta("cell",cell)
 		actor.set_meta("cell",cell)
@@ -389,11 +390,9 @@ func sync_pieces() -> void:
 			actor.position = pos
 			continue
 		var path := [cell]
-		if Rules.distance(battle,previous,cell) == 2:
-			for step in Rules.adjacent(battle,previous):
-				if Rules.distance(battle,step,cell) == 1 and Rules.occupant(battle,step).is_empty():
-					path.push_front(step)
-					break
+		if id == previous_actor and targets.has(cell):
+			var command: Dictionary = targets[cell].get_meta("command")
+			if command.action == "move": path = command.path
 		var tween := actor.create_tween()
 		animations[id] = tween
 		var from := location(previous)
@@ -503,8 +502,7 @@ func draw_map() -> void:
 		else:
 			var bar := Rect2(at-Vector2(17,2),Vector2(34,5))
 			overlay.draw_rect(bar.grow(1.5),SHADOW)
-			bar.size.x *= clampf(float(unit.hp)/maxf(1,actors[id].get_meta("hp",unit.hp)),0,1)
-			actors[id].set_meta("hp",actors[id].get_meta("hp",unit.hp))
+			bar.size.x *= clampf(float(unit.hp)/maxf(1,actors[id].get_meta("hp")),0,1)
 			overlay.draw_rect(bar,color)
 		if unit.has("covering") and actors.has(unit.covering):
 			overlay.draw_line(point(unit.cell),project(actors[unit.covering].position),COLORS.cover,3.0,true)

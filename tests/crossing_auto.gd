@@ -17,17 +17,19 @@ func check(ok: bool, label: String) -> void:
 		failures += 1
 		printerr("FAIL: ", label)
 
-func fixture(group := 0, entry := "pier", patrol := false, retreat := "careful", trust := 5) -> Dictionary:
+func fixture(group := 0, entry := "pier", patrol := false, retreat := "careful", trust := 5, road := "ridge_cut") -> Dictionary:
 	var game = State.new()
 	game.crossing.contract.stage = "ready"
 	game.crossing.intel.landing = entry == "landing"
 	game.crossing.intel.patrol = patrol
 	game.groups[group].trust = trust
-	var order := Captains.order(game, group, Region.RESCUE, "ridge_cut", 3, 3, retreat)
+	var order := Captains.order(game, group, Region.RESCUE, road, 3, 3, retreat)
+	var elapsed: int = Region.itinerary(road).outbound_hours
+	var supply := 3 - Region.supply_checks(elapsed)
 	check(not order.is_empty(), "Captain issues order")
 	var trip := {"id":game.next_expedition, "group":group, "step":1, "order":order,
-		"purpose":Region.RESCUE, "road_id":"ridge_cut", "entry":entry, "intel":game.crossing.intel.duplicate(true),
-		"food":2, "water":2, "hunger":0, "thirst":0, "medicine":1, "roster_ids":game.groups[group].member_ids}
+		"purpose":Region.RESCUE, "road_id":road, "entry":entry, "intel":game.crossing.intel.duplicate(true),
+		"elapsed":elapsed, "food":supply, "water":supply, "hunger":0, "thirst":0, "medicine":1, "roster_ids":game.groups[group].member_ids}
 	trip.event = Region.event(trip, 0)
 	return {"board":game.battle_board(trip), "trip":trip, "game":game}
 
@@ -91,7 +93,7 @@ func test_preparation() -> void:
 		"Send the porter early only when patrol positions are known")
 	check(known.board.commands != blind.board.commands, "Scouting changes orders")
 	for key in ["food", "water", "hunger", "thirst"]:
-		var short := fixture(0, "landing", true)
+		var short := fixture(0, "landing", true, "careful", 5, "river_track")
 		short.trip[key] = 0 if key in ["food", "water"] else 1
 		var result := run_case(short)
 		check(take not in short.board.commands and result.rescue_result.departed, "People take priority over tools with scarce " + key)
@@ -213,6 +215,18 @@ func test_saved_approach() -> void:
 	game.depart(0, 0, 1, 1, 0, Region.SCOUT, "ridge_cut", [], "patrol")
 	game.wait_hours(5)
 	check(game.crossing.intel.patrol and game.crossing.intel.landing, "Guide and patrol report earned from a new game")
+	for road in Region.ROAD_IDS:
+		var plan := Region.itinerary(road,game.hours,Region.RESCUE)
+		for amount in [plan.provisions,plan.provisions-1]:
+			var branch := State.new()
+			check(branch.import_data(game.export_data()),"Branch from prepared campaign")
+			branch.depart(0,0,amount,amount,0,Region.RESCUE,road,[],"","landing")
+			branch.wait_hours(plan.total_hours-1)
+			var supplied: bool = amount == plan.provisions
+			check(branch.crossing.contract.stage == "returned" and branch.crossing.contract.result.tools == supplied,
+				"%s with %d portions follows the map estimate" % [road,amount])
+			var shortage := branch.trip_reports.any(func(line): return "нехватки припасов" in line)
+			check(shortage != supplied, "Report matches the captain's provisioning decision")
 	game.depart(0, 0, 3, 3, 1, Region.RESCUE, "ridge_cut", [], "", "landing")
 	game.wait_hours(2)
 	var restored = State.new()

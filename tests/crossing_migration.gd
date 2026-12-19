@@ -46,6 +46,94 @@ func test_contract() -> void:
 	invalid.crossing.contract.result = {"result_id":"trip/9/1", "rescued":["son"], "tools":false, "departed":true}
 	rejects(game, invalid, "unapplied report")
 
+func test_customers_after_reload() -> void:
+	var original := State.new()
+	original.finish_work("workstation", {"id":"armor"})
+	var saved := original.export_data()
+	saved.characters.borin.needs.append(3.0)
+	var copy := State.new()
+	for i in 3:
+		check(copy.import_data(JSON.parse_string(JSON.stringify(saved))), "Reload shop with shields")
+		saved = copy.export_data()
+	for id in original.characters:
+		check(copy.character(id).needs == original.character(id).needs, "Stable recipe requests for " + id)
+	for i in original.characters.size():
+		original.refresh_customer()
+		copy.refresh_customer()
+		check(original.visitor.character_id == copy.visitor.character_id and original.visitor.kind == copy.visitor.kind, "Same visitor and request after reload")
+		original.orders_completed = i
+		copy.orders_completed = i
+		original.new_orders()
+		copy.new_orders()
+		check(original.orders == copy.orders, "Same next order after reload")
+	saved.characters.oswin.id = "runa"
+	rejects(original,saved,"substituted resident")
+	saved = original.export_data()
+	saved.characters.borin.needs = [0.5]
+	rejects(original,saved,"fractional recipe")
+	original.craft(3,0)
+	for item_id in [-1,0,original.next_id-0.5]:
+		saved = original.export_data()
+		saved.items.back().id = item_id
+		rejects(original,saved,"invalid stock ID %s" % item_id)
+
+func test_interrupted_sale() -> void:
+	var game := State.new()
+	game.craft(0,0)
+	game.craft(1,0)
+	var saved := game.export_data()
+	var sale := {"item":saved.items.pop_back(),"character_id":"borin","price":50,"rep":1,"name":"Топор"}
+	saved.work = {"kind":"sell","remaining":0,"total":1,"data":sale}
+	var copy := State.new()
+	check(copy.import_data(JSON.parse_string(JSON.stringify(saved))),"Resume sale just before handover")
+	var gold: int = copy.gold
+	copy.continue_work()
+	check(copy.gold == gold+50 and copy.character("borin").personal_inventory.size() == 1,"One sale, one payment")
+	check(game.import_data(copy.export_data()),"Can reload completed sale")
+	for id in [saved.items[0].id,saved.next_id,-1]:
+		var broken := saved.duplicate(true)
+		broken.work.data.item.id = id
+		rejects(game,broken,"invalid or duplicate item in pending sale")
+	saved.work.data.item.type_id = "shield"
+	rejects(game,saved,"substituted item in pending sale")
+
+func test_workshop_validation() -> void:
+	var game := State.new()
+	var saved := game.export_data()
+	saved.learned_recipes = []
+	rejects(game,saved,"workshop with no available recipe")
+	saved = game.export_data()
+	saved.orders = [{"kind":0}]
+	rejects(game,saved,"incomplete order")
+	saved = game.export_data()
+	saved.characters.borin.needs = []
+	rejects(game,saved,"customer with no recipe needs")
+	saved = game.export_data()
+	for kind in ["craft","sell","buy","recruit","workstation","supply","quest","siege"]:
+		saved.work = {"kind":kind,"total":1,"remaining":0,"data":{}}
+		rejects(game,saved,"missing data for interrupted " + kind)
+	saved.work = {"kind":"craft","total":3,"remaining":0,"data":{"kind":0,"quality":0,"processing":"light"}}
+	rejects(game,saved,"light sword in pending craft")
+	saved.work.data.erase("processing")
+	check(game.import_data(saved),"Old interrupted craft defaults to standard processing")
+	game.continue_work()
+	check(game.items.size() == 1 and game.items[0].processing == "standard","Legacy work completes once")
+
+func test_rejected_file() -> void:
+	var game := State.new()
+	if FileAccess.file_exists(SAVE): DirAccess.remove_absolute(SAVE)
+	check(not game.load_game(SAVE) and game.save_game(SAVE),"First launch can create a save")
+	for invalid in ['{"version":99}', '{"version":7}', '{"version":']:
+		var file := FileAccess.open(SAVE,FileAccess.WRITE)
+		file.store_string(invalid)
+		file.close()
+		check(not game.load_game(SAVE),"Unsupported or incomplete file rejected")
+		check(not game.save_game(SAVE) and FileAccess.get_file_as_string(SAVE) == invalid,
+			"Exiting after failed load preserves the original bytes")
+		var replacement := State.new()
+		check(replacement.save_game(SAVE) and game.load_game(SAVE) and game.save_game(SAVE),
+			"Explicit restart and successful reload allow saving again")
+
 func legacy_versions() -> void:
 	for version in range(2,7):
 		var legacy: Dictionary = State.new().export_data()
@@ -73,6 +161,10 @@ func legacy_versions() -> void:
 func _init() -> void:
 	legacy_versions()
 	test_contract()
+	test_customers_after_reload()
+	test_interrupted_sale()
+	test_workshop_validation()
+	test_rejected_file()
 	var game = State.new()
 	game.craft(0, 0)
 	game.sell(game.next_id - 1, true)

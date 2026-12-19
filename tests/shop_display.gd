@@ -129,13 +129,19 @@ func stock() -> bool:
 	game.workstations.armor = true
 	game.learned_recipes.append("shield")
 	for kind in [0,1,3,2,1,3,0,2,0]:
-		game.craft(kind,game.items.size()%3,"reinforced" if game.items.size() % 2 else "standard")
+		var processing := "reinforced" if game.items.size() % 2 else "standard"
+		game.craft(kind,game.items.size()%3,"light" if game.items.size() == 2 else processing)
 	var shield: Dictionary = game.items[5]
 	var before: Dictionary = game.export_data()
 	ui.trigger("inventory")
 	await capture("04_shelf")
 	check_model_bounds()
 	check(display().stage.shelf_models.size() == 8,"Eight physical pieces on the first shelf")
+	await click("Щит №%d" % game.items[2].id)
+	var light: Node3D = display().stage.featured
+	check(light.get_meta("visual_variant") == "light" and light.has_node("LightShieldBand"),"Light shield on the turntable")
+	check(display().stage.shelf_models[game.items[2].id].has_node("LightShieldBand"),"Shelf matches the selected shield")
+	await capture("04_light")
 	await click("Щит №%d" % shield.id)
 	check(ui.selected_item == shield.id and ui.modal == "inspect","Selected instance")
 	check(display().stage.featured.get_meta("item_id") == shield.id and display().stage.featured.get_meta("visual_variant") == "reinforced","Reinforced model")

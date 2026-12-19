@@ -8,7 +8,7 @@ const BRASS := Color("c2a15d")
 const LINEN := Color("e1cfa6")
 const LEATHER := Color("49382b")
 const INK := Color("24272a")
-const RIVER := Color("296564")
+const RIVER := Models.LIGHT_BAND
 const RUST := Color("a44e32")
 const WOOL := Color("683726")
 
@@ -287,11 +287,6 @@ func _show_shield(first: Dictionary, full: bool) -> void:
 	shield.rotation.x = -0.46
 	shield.scale = Vector3.ONE*0.91
 	shield.set_meta("processing",first.processing)
-	for mark in shield.find_children("QualityMark*","MeshInstance3D",true,false):
-		var index := str(mark.name).trim_prefix("QualityMark").to_int()
-		mark.position = Vector3((index-(int(first.quality)-1)*0.5)*0.04,0.267,0.056)
-	if first.processing == "light":
-		_bar(shield,Vector3(-0.2,-0.092,0.054),Vector3(0.2,-0.092,0.054),0.011,RIVER)
 	if full and first.processing == "reinforced": _dent_brace(shield)
 
 func _dent_brace(shield: Node3D) -> void:

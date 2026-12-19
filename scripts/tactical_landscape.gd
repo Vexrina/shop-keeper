@@ -13,11 +13,45 @@ const PINE := Color("255445")
 var battle: Dictionary
 var random := RandomNumberGenerator.new()
 var materials := {}
+var scenery := Scenery.new()
+var pines := {}
+var block := BoxMesh.new()
+var stone_mesh := SphereMesh.new()
+var grass_mesh: CylinderMesh
+var reed_mesh: CylinderMesh
 var boat: Node3D
 var chest: Node3D
 var flames: Array[Node3D] = []
 var trees: Array[Node3D] = []
 var elapsed := 0.0
+
+class Scenery:
+	var surface := SurfaceTool.new()
+	var sources := {}
+	var vertex_count := 0
+
+	func _init() -> void:
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	func add(shape: PrimitiveMesh, pos: Vector3, dimensions: Vector3, color: Color, orientation := Basis.IDENTITY) -> void:
+		if not sources.has(shape): sources[shape] = shape.get_mesh_arrays()
+		var data: Array = sources[shape]
+		var vertices: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = data[Mesh.ARRAY_NORMAL]
+		surface.set_color(color)
+		for i in vertices.size():
+			surface.set_normal(orientation * (normals[i] / dimensions).normalized())
+			surface.add_vertex(pos + orientation * (vertices[i] * dimensions))
+		for index in data[Mesh.ARRAY_INDEX]: surface.add_index(vertex_count + index)
+		vertex_count += vertices.size()
+
+	func bake() -> ArrayMesh:
+		var material := StandardMaterial3D.new()
+		material.vertex_color_use_as_albedo = true
+		material.vertex_color_is_srgb = true
+		material.roughness = 0.88
+		surface.set_material(material)
+		return surface.commit()
 
 func location(cell: int) -> Vector3:
 	var w := Rules.width(battle)
@@ -44,38 +78,40 @@ func box(parent: Node3D, at: Vector3, dimensions: Vector3, color: Color) -> Mesh
 	shape.size = dimensions
 	return solid(parent,shape,at,color)
 
-func post(parent: Node3D, at: Vector3, radius: float, height: float, color: Color, taper := 1.0, sides := 9) -> MeshInstance3D:
+func cylinder(radius: float, height: float, taper: float, sides: int) -> CylinderMesh:
 	var shape := CylinderMesh.new()
 	shape.radial_segments = sides
 	shape.rings = 1
 	shape.height = height
 	shape.top_radius = radius * taper
 	shape.bottom_radius = radius
-	return solid(parent,shape,at,color)
+	return shape
+
+func post(parent: Node3D, at: Vector3, radius: float, height: float, color: Color, taper := 1.0, sides := 9) -> MeshInstance3D:
+	return solid(parent,cylinder(radius,height,taper,sides),at,color)
 
 func beam(parent: Node3D, a: Vector3, b: Vector3, thickness: float, color: Color) -> void:
 	var link := box(parent,(a+b)*0.5,Vector3(thickness,thickness,a.distance_to(b)),color)
 	link.look_at(parent.to_global(b),Vector3.FORWARD if is_equal_approx(a.x,b.x) and is_equal_approx(a.z,b.z) else Vector3.UP)
 
-func pebble(parent: Node3D, pos: Vector3, scale_value: Vector3, color: Color) -> MeshInstance3D:
-	var shape := SphereMesh.new()
-	shape.radial_segments = 6
-	shape.rings = 2
-	var node := solid(parent,shape,pos,color)
-	node.scale = scale_value
-	node.rotation.y = random.randf_range(0,PI)
-	return node
+func pebble(pos: Vector3, dimensions: Vector3, color: Color) -> void:
+	scenery.add(stone_mesh,pos,dimensions,color,Basis(Vector3.UP,random.randf_range(0,PI)))
 
 func tree(pos: Vector3, height: float) -> void:
-	var pine := Node3D.new()
-	add_child(pine)
-	pine.position = pos
-	trees.append(pine)
-	post(pine,Vector3.UP*0.29*height,height*0.04,height*0.58,OAK,0.65)
 	var tint := PINE.lightened(0.04 * random.randi_range(0,3))
 	if random.randf() < 0.18: tint = Color("ac632a")
-	for i in 3:
-		post(pine,Vector3.UP*(0.39+0.205*i)*height,height*(0.245-0.045*i),height*0.48,tint.lightened(0.07*i),0.03,7)
+	if not pines.has(tint):
+		var model := Scenery.new()
+		model.add(cylinder(0.04,0.58,0.65,9),Vector3.UP*0.29,Vector3.ONE,OAK)
+		for i in 3:
+			model.add(cylinder(0.245-0.045*i,0.48,0.03,7),Vector3.UP*(0.39+0.205*i),Vector3.ONE,tint.lightened(0.07*i))
+		pines[tint] = model.bake()
+	var pine := MeshInstance3D.new()
+	pine.mesh = pines[tint]
+	pine.position = pos
+	pine.scale = Vector3.ONE*height
+	add_child(pine)
+	trees.append(pine)
 
 func clear_sight(eye: Vector3, focus: Vector3) -> void:
 	var direction := Vector3(eye.x-focus.x,0,eye.z-focus.z).normalized()
@@ -112,6 +148,10 @@ void fragment() {
 func build(state: Dictionary) -> void:
 	battle = state
 	random.seed = 4267
+	stone_mesh.radial_segments = 6
+	stone_mesh.rings = 2
+	grass_mesh = cylinder(1,1,0,4)
+	reed_mesh = cylinder(1,1,0.08,4)
 	river()
 	var crossing := Rules.is_crossing(battle)
 	var last := Rules.width(battle)*Rules.rows(battle).size()
@@ -135,44 +175,48 @@ func build(state: Dictionary) -> void:
 		box(chest,Vector3(0,0.79,0),Vector3(0.32,0.12,0.09),OAK)
 		banks()
 		for z in [-4.3,14.4]:
-			box(self,Vector3(1,-0.62,z),Vector3(18,1.14,7.2),GRASS.darkened(0.08))
-		box(self,Vector3(-5.4,-0.64,5),Vector3(9.4,1.1,14),GRASS.darkened(0.16))
+			scenery.add(block,Vector3(1,-0.62,z),Vector3(18,1.14,7.2),GRASS.darkened(0.08))
+		scenery.add(block,Vector3(-5.4,-0.64,5),Vector3(9.4,1.1,14),GRASS.darkened(0.16))
 		for z in [-1.6,11.8]:
 			for i in 11:
 				var x := i*1.22-2.0
-				pebble(self,Vector3(x,-0.27,z),Vector3(2.4,1.2,2.4),SHORE)
+				pebble(Vector3(x,-0.27,z),Vector3(2.4,1.2,2.4),SHORE)
 				tree(Vector3(x,0,z+signf(z)*random.randf_range(0.4,3.8)),random.randf_range(2.5,5.4))
 		for i in 10: tree(Vector3(-2.2-random.randf()*3,-0.08,i*1.43-1.6),random.randf_range(3.0,6.0))
 		for i in 12:
 			var stone := Vector3(10.55+random.randf()*0.5,-0.38,i*1.15-1.36)
 			if absf(stone.z - location(Ferry.GANGWAY).z) > 1.0:
-				pebble(self,stone,Vector3(1.6,0.7,1.4),Color("695e4a"))
+				pebble(stone,Vector3(1.6,0.7,1.4),Color("695e4a"))
 				tuft(stone+Vector3.UP*0.29,1.3)
 	for i in 52:
 		var theta := TAU*i/52
 		var pos := Vector3(cos(theta)*20,0,sin(theta)*19)+Vector3(6,-0.5,5)
-		pebble(self,pos,Vector3(11,2.5+random.randf()*4,10),Color("526448"))
+		pebble(pos,Vector3(11,2.5+random.randf()*4,10),Color("526448"))
 		tree(pos+Vector3.UP,random.randf_range(3,6))
 	if not crossing:
 		for i in 15:
 			var point := Vector3(i*1.14-2,-0.1,-1.7)
 			tree(point,random.randf_range(2.2,3.6))
-			pebble(self,point,Vector3(3.0,1.15,2.0),SHORE)
+			pebble(point,Vector3(3.0,1.15,2.0),SHORE)
+	var land := MeshInstance3D.new()
+	land.mesh = scenery.bake()
+	add_child(land)
+	scenery = null
 
 func banks() -> void:
 	for side in [-1,1]:
 		for i in 12:
 			var z: float = 5.0 + side*(14.5+sin(i*0.52)*2.0)
 			var pos := Vector3(i*1.52-0.8,-0.6,z)
-			pebble(self,pos,Vector3(6,1.8,5),SHORE)
+			pebble(pos,Vector3(6,1.8,5),SHORE)
 			tree(pos+Vector3.UP*0.91,3.8+1.6*cos(i))
 	for i in 30:
 		var z := i*0.54-3.1
 		if absf(z-5.0)<2.05: continue
 		var point := Vector3(11.02+cos(i*1.3)*0.46,-0.34,z)
 		for j in 3:
-			var stalk := post(self,point+Vector3(j*0.07,0.23,0),0.03,0.54+0.19*sin(i+j),Color("839446"),0.08,4)
-			stalk.rotation.z = 0.26*cos(j*2.2+i)
+			scenery.add(reed_mesh,point+Vector3(j*0.07,0.23,0),Vector3(0.03,0.54+0.19*sin(i+j),0.03),
+				Color("839446"),Basis(Vector3.BACK,0.26*cos(j*2.2+i)))
 	for z in [8.98,10.48]:
 		for x in [6.05,9.95]:
 			var pos := Vector3(x,0,z)
@@ -183,27 +227,27 @@ func banks() -> void:
 
 func tuft(at: Vector3, factor: float) -> void:
 	for i in 3:
-		var blade := post(self,at+Vector3((i-1)*0.08,0.12,0)*factor,0.045*factor,0.33*factor,Color("98a344"),0,4)
-		blade.rotation.z = (i-1)*0.48
+		scenery.add(grass_mesh,at+Vector3((i-1)*0.08,0.12,0)*factor,Vector3(0.045,0.33,0.045)*factor,
+			Color("98a344"),Basis(Vector3.BACK,(i-1)*0.48))
 
 func ground(pos: Vector3, terrain: String) -> void:
 	var turf := GRASS
 	if terrain == "^": turf = Color("978550")
 	if terrain in ["f","m"]: turf = Color("76452f")
 	if terrain == "#": turf = SHORE
-	box(self,pos-Vector3.UP*0.69,Vector3(1.65,1.08,1.65),SHORE)
-	box(self,pos-Vector3.UP*0.108,Vector3(1.653,0.21,1.653),turf.darkened(random.randi_range(0,3)*0.018))
+	scenery.add(block,pos-Vector3.UP*0.69,Vector3(1.65,1.08,1.65),SHORE)
+	scenery.add(block,pos-Vector3.UP*0.108,Vector3(1.653,0.21,1.653),turf.darkened(random.randi_range(0,3)*0.018))
 	for i in 3:
 		var patch := pos+Vector3(random.randf_range(-0.75,0.75),0.003,random.randf_range(-0.7,0.7))
-		pebble(self,patch,Vector3(0.41,0.017,0.25),turf.lightened(0.08))
+		pebble(patch,Vector3(0.41,0.017,0.25),turf.lightened(0.08))
 	if terrain == "#":
-		pebble(self,pos,Vector3(1.8,2.35,1.7),Color("796c5b"))
+		pebble(pos,Vector3(1.8,2.35,1.7),Color("796c5b"))
 	elif terrain == "^":
 		for x in [-0.5,0.0,0.57]:
-			pebble(self,pos+Vector3(x,-0.36,0.68),Vector3(0.78,0.65,0.47),Color("817360"))
+			pebble(pos+Vector3(x,-0.36,0.68),Vector3(0.78,0.65,0.47),Color("817360"))
 	elif terrain == "b":
 		for i in 5:
-			pebble(self,pos+Vector3(sin(i*1.26),0.23,cos(i*1.26))*0.54,Vector3(0.83,0.87,0.83),PINE.lightened(0.045*i))
+			pebble(pos+Vector3(sin(i*1.26),0.23,cos(i*1.26))*0.54,Vector3(0.83,0.87,0.83),PINE.lightened(0.045*i))
 	elif terrain == "f":
 		for i in 6:
 			var fire := post(self,pos+Vector3(cos(i),0.30,sin(i))*0.51,0.23,0.94,Color("ff732a"),0.05,5)
@@ -217,19 +261,20 @@ func ground(pos: Vector3, terrain: String) -> void:
 		firelight.light_energy = 1.65 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 2.8
 		firelight.omni_range = 3.6
 	elif terrain == "m":
-		pebble(self,pos,Vector3(1.53,0.035,1.33),Color("513829"))
+		pebble(pos,Vector3(1.53,0.035,1.33),Color("513829"))
 	else:
 		tuft(pos + Vector3(0.61,0,0.53),0.85)
-		pebble(self,pos+Vector3(-0.64,0,0.56),Vector3(0.32,0.17,0.29),SHORE)
+		pebble(pos+Vector3(-0.64,0,0.56),Vector3(0.32,0.17,0.29),SHORE)
 
 func dock(pos: Vector3, terrain: String) -> void:
 	var deck := Node3D.new()
 	add_child(deck)
 	deck.position = pos
 	if terrain == "l": deck.rotation.y = PI*0.5
-	box(deck,Vector3(0,-0.23,0),Vector3(SPACING,0.28,SPACING),OAK)
+	scenery.add(block,pos+Vector3(0,-0.23,0),Vector3(SPACING,0.28,SPACING),OAK)
 	for i in 6:
-		box(deck,Vector3((i-2.5)*0.275,-0.05,0),Vector3(0.26,0.1,1.63),WOOD.lightened(0.042*random.randi_range(0,4)))
+		scenery.add(block,deck.transform*Vector3((i-2.5)*0.275,-0.05,0),Vector3(0.26,0.1,1.63),
+			WOOD.lightened(0.042*random.randi_range(0,4)),deck.basis)
 	for z in [-0.68,0.68]:
 		if terrain == "g":
 			post(deck,Vector3(0.51,0,z),0.105,1.16,OAK)

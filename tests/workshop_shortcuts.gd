@@ -8,6 +8,10 @@ var ui
 var checks := 0
 var failures := 0
 
+class IsolatedState extends State:
+	func save_blocked(path: String = SAVE_PATH) -> bool:
+		return super.save_blocked(SAVE if path == SAVE_PATH else path)
+
 func _initialize() -> void:
 	call_deferred("run")
 
@@ -74,6 +78,7 @@ func practice() -> void:
 	if not board(): return
 	check(button("Сохранить бой") == null and board().battle != game.battle,"No campaign save action")
 	var chart = board().chart
+	check(board().plans_panel.get_child_count() == 0,"Hidden forecast is built on demand")
 	check(chart.actors.size() == 8 and chart.ground.boat != null,"Three heroes, two opponents, three travellers and a real ferry")
 	await capture("pier")
 	await key(KEY_TAB)
@@ -101,12 +106,18 @@ func practice() -> void:
 	check(chart.pick(dest) == 28,"Target still matches perspective projection")
 	await click_at(dest)
 	check(chart.selection.get("cell") == 28 and board().battle.commands.is_empty(),"First click is preview")
+	var portrait_id: int = board().portrait.model.get_instance_id()
 	await key(KEY_ENTER)
 	check(board().battle.commands.size() == 1 and board().battle.units[0].cell == 28,"Confirm one step after changing angle")
+	check(board().portrait.model.get_instance_id() == portrait_id,"Moving the same hero keeps the portrait model")
+	await key(KEY_TAB)
+	check(board().plans_panel.is_visible_in_tree() and not board().plans_dirty,"Tab refreshes the forecast after moving")
+	await key(KEY_TAB)
 	await key(KEY_HOME)
 	check(chart.camera.transform.is_equal_approx(initial),"Home restores view")
 	await key(KEY_SPACE)
 	check(board().battle.active == 1,"Pass the turn")
+	check(board().portrait.model.get_meta("character_id") == "mira","Portrait follows the active fighter")
 	await key(KEY_ESCAPE)
 	await click("Начать заново")
 	check(board().battle.commands.is_empty() and ui.practice == board().battle,"Practice restart")
@@ -220,6 +231,27 @@ func station() -> void:
 	check(loaded.next_id == next+1 and loaded.item_by_id(next).kind == 2,"One finished staff")
 	check(loaded.import_data(JSON.parse_string(JSON.stringify(loaded.export_data()))) and loaded.next_id == next+1,"No duplicate on reload")
 
+func failed_load() -> void:
+	var file := FileAccess.open(SAVE,FileAccess.WRITE)
+	file.store_string('{"version":99}')
+	file.close()
+	var failed := IsolatedState.new()
+	check(not failed.load_game(SAVE) and failed.save_blocked(),"Unrecognized save stays protected")
+	ui.game = failed
+	ui.navigate_room("workshop")
+	ui.message_time = 0
+	await key(KEY_ESCAPE)
+	await capture("protected")
+	await click("Летопись")
+	await click("Начать новую кампанию")
+	var dialogs: Array = ui.find_children("*","ConfirmationDialog",true,false)
+	check(dialogs.size() == 1 and ui.game == failed,"Restart requires confirmation")
+	if dialogs.size() == 1:
+		dialogs[0].confirmed.emit()
+		await frames()
+		check(ui.game != failed and not ui.game.save_blocked(),"Confirmed new campaign can save")
+	check(FileAccess.get_file_as_string(SAVE) == '{"version":99}',"Disabled UI autosave leaves test file intact")
+
 func run() -> void:
 	root.size = Vector2i(1280,720)
 	ui = load("res://scenes/main.tscn").instantiate()
@@ -230,9 +262,15 @@ func run() -> void:
 	ui.input_paused = false
 	ui.refresh()
 	await capture("shop")
+	for section in [4,5]:
+		ui.open_ledger(section)
+		check(ui.world_view.render_target_update_mode == SubViewport.UPDATE_DISABLED,"Opaque panels suspend the shop renderer")
+		ui.close_modal()
+		check(ui.world_view.render_target_update_mode == SubViewport.UPDATE_ALWAYS,"Shop renderer resumes after closing the panel")
 	await practice()
 	await mastery()
 	await station()
+	await failed_load()
 	if FileAccess.file_exists(SAVE): DirAccess.remove_absolute(SAVE)
 	ui.queue_free()
 	await frames()

@@ -30,6 +30,9 @@ static func homeward_hours(road_id: String, outbound: int) -> int:
 	var fraction := clampf(float(outbound) / path.outbound_hours,0.0,1.0)
 	return maxi(1,ceili(fraction * path.return_hours))
 
+static func supply_checks(hours: int) -> int:
+	return floori(float(hours) / SUPPLY_INTERVAL)
+
 static func itinerary(road_id: String, start_hour: int = 0, purpose: String = "") -> Dictionary:
 	var info := road(road_id)
 	if info.is_empty(): return {}
@@ -38,7 +41,7 @@ static func itinerary(road_id: String, start_hour: int = 0, purpose: String = ""
 	return {
 		"outbound_hours": outbound, "return_hours": info.return_hours,
 		"total_hours": duration, "return_at": start_hour + duration,
-		"provisions": floori(float(duration) / SUPPLY_INTERVAL)
+		"provisions": supply_checks(duration)
 	}
 
 static func summary(road_id: String, known_places: Array = []) -> String:

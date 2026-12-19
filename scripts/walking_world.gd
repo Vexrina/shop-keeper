@@ -12,6 +12,8 @@ const VISITOR_ROUTE = [Vector3(6.5,-0.165,7.7), Vector3(6.5,0,4.95), Vector3(6.5
 signal customer_arrived
 var arrival: Tween
 var resident_id := ""
+var room_targets: Array[Dictionary] = []
+var basic_targets: Array[Dictionary] = []
 const REACH: float = 2.4
 const STAFF_TABLE := Vector3(-1.85,0.9,-0.83)
 const FORGE := Vector3(-5.8,1.05,-2.9)
@@ -261,6 +263,11 @@ func prepare_walk_room() -> void:
 		house.position = Vector3({"ironworks":3,"timberyard":10,"bakery":-4}[shop],-0.18,14)
 		room.add_child(house)
 	add_mesh_collisions(room)
+	room_targets.clear()
+	for node in room.find_children("Hotspot_*","Node3D",true,false):
+		var id := str(node.name).trim_prefix("Hotspot_")
+		room_targets.append({"id":id,"name":LABELS.get(id,id),"position":node.global_position})
+	basic_targets = room_targets.filter(func(point): return point.id != "armor_bench")
 
 func add_mesh_collisions(node: Node) -> void:
 	if str(node.name) in ["TabletopMap","Embers"]: return
@@ -275,13 +282,8 @@ func add_mesh_collisions(node: Node) -> void:
 		if not child is StaticBody3D: add_mesh_collisions(child)
 
 func interaction_points(game) -> Array:
-	var result: Array = []
-	if not room or not is_walking(): return result
-	for node in room.find_children("Hotspot_*","Node3D",true,false):
-		var id: String = str(node.name).trim_prefix("Hotspot_")
-		if id == "armor_bench" and not game.workstations.armor: continue
-		result.append({"id":id,"name":LABELS.get(id,id),"position":node.global_position})
-	return result
+	if not room or not is_walking(): return []
+	return room_targets if game.workstations.armor else basic_targets
 
 func aimed_interaction(game) -> Dictionary:
 	if not walk_active or not player: return {}
@@ -291,7 +293,8 @@ func aimed_interaction(game) -> Dictionary:
 	var score: float = 0.90
 	for point in interaction_points(game):
 		var offset: Vector3 = point.position-origin
-		if offset.length() > REACH or offset.length() < 0.05: continue
+		var distance_sq := offset.length_squared()
+		if distance_sq > REACH * REACH or distance_sq < 0.05 * 0.05: continue
 		var facing: float = forward.dot(offset.normalized())
 		if facing <= score: continue
 		var query := PhysicsRayQueryParameters3D.create(origin,point.position,1,[player.get_rid()])

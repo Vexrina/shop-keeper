@@ -21,6 +21,7 @@ const GROUND := {
 	".":"Тропа","^":"Высота","m":"Вязкая земля","~":"Вода","b":"Кусты","f":"Огонь","#":"Скала",
 	"p":"Пристань","l":"Нижний настил","g":"Сходни","r":"Канат","T":"Ящик инструментов","F":"Паром"
 }
+static var _neighbors := {}
 
 static func is_crossing(b: Dictionary) -> bool:
 	return b.get("layout") == CrossingBattle.LAYOUT
@@ -92,7 +93,8 @@ static func start(snapshot: Dictionary) -> Dictionary:
 	return b
 
 static func distance(battle: Dictionary, a: int, b: int) -> int:
-	return absi(a % width(battle) - b % width(battle)) + absi(a / width(battle) - b / width(battle))
+	var w := width(battle)
+	return absi(a % w - b % w) + absi(a / w - b / w)
 
 static func occupant(b: Dictionary, cell: int) -> Dictionary:
 	for unit in b.units:
@@ -100,23 +102,46 @@ static func occupant(b: Dictionary, cell: int) -> Dictionary:
 	if is_crossing(b): return CrossingBattle.traveller_at(b,cell)
 	return {}
 
+static func _topology(b: Dictionary) -> Array:
+	var layout: String = b.get("layout","")
+	if _neighbors.has(layout): return _neighbors[layout]
+	var w := width(b)
+	var graph := []
+	for cell in w * rows(b).size():
+		var exits := []
+		# The order breaks ties between shortest paths, including saved command replays.
+		for dest in [cell-1,cell+1,cell-w,cell+w]:
+			if walkable(b,dest) and distance(b,cell,dest) == 1: exits.append(dest)
+		exits.make_read_only()
+		graph.append(exits)
+	graph.make_read_only()
+	_neighbors[layout] = graph
+	return graph
+
 static func adjacent(b: Dictionary, cell: int) -> Array:
-	var result_cells := []
-	for dest in [cell-1, cell+1, cell-width(b), cell+width(b)]:
-		if walkable(b,dest) and distance(b,cell,dest) == 1: result_cells.append(dest)
-	return result_cells
+	var graph := _topology(b)
+	return graph[cell] if cell >= 0 and cell < graph.size() else []
 
 static func route(b: Dictionary, start_cell: int, goal: int, allow_occupied: bool = false, queue: bool = false) -> Array:
 	if start_cell == goal or not walkable(b,goal): return []
+	var graph := _topology(b)
+	if start_cell < 0 or start_cell >= graph.size(): return []
+	var blocked := {}
+	for unit in b.units:
+		if unit.hp > 0: blocked[int(unit.cell)] = true
+	if is_crossing(b) and not queue:
+		for person in b.travellers.values():
+			if person.hp > 0: blocked[int(person.cell)] = true
+	if allow_occupied: blocked.erase(goal)
+	elif blocked.has(goal): return []
 	var frontier := [start_cell]
 	var previous := {start_cell:-1}
-	while not frontier.is_empty():
-		var cell: int = frontier.pop_front()
-		for dest in adjacent(b,cell):
-			if previous.has(dest): continue
-			var blocker := occupant(b,dest)
-			if not blocker.is_empty() and not (dest == goal and allow_occupied):
-				if not queue or not b.travellers.has(blocker.id): continue
+	var head := 0
+	while head < frontier.size():
+		var cell: int = frontier[head]
+		head += 1
+		for dest in graph[cell]:
+			if previous.has(dest) or blocked.has(dest): continue
 			previous[dest] = cell
 			if dest == goal:
 				var path := []
@@ -202,12 +227,19 @@ static func actions(b: Dictionary) -> Array:
 	if b.is_empty() or b.outcome != "": return []
 	var options := []
 	var unit: Dictionary = b.units[int(b.active)]
-	for cell in width(b)*rows(b).size():
-		if distance(b,unit.cell,cell) > 2: continue
-		var target := occupant(b,cell)
-		var action := "move" if target.is_empty() else ("attack" if target.enemy else "cover")
-		var option := preview(b,action,cell)
-		if not option.is_empty(): options.append(option)
+	var w := width(b)
+	var origin := int(unit.cell)
+	var x := origin % w
+	var y := origin / w
+	for row in range(maxi(0,y-2),mini(rows(b).size(),y+3)):
+		var reach := 2 - absi(row-y)
+		for column in range(maxi(0,x-reach),mini(w,x+reach+1)):
+			var cell := row*w+column
+			if cell == origin: continue
+			var target := occupant(b,cell)
+			var action := "move" if target.is_empty() else ("attack" if target.enemy else "cover")
+			var option := preview(b,action,cell)
+			if not option.is_empty(): options.append(option)
 	if is_crossing(b):
 		for option in [preview(b,"take_tools",CrossingBattle.TOOLS),preview(b,"depart",CrossingBattle.ROPE)]:
 			if not option.is_empty(): options.append(option)
@@ -267,7 +299,10 @@ static func finish_round(b: Dictionary) -> Dictionary:
 
 static func forecast(b: Dictionary) -> Dictionary:
 	if not is_crossing(b) or b.outcome != "": return {}
-	var projected := b.duplicate(true)
+	var projected := b.duplicate()
+	projected.units = b.units.map(func(unit): return unit.duplicate())
+	projected.travellers = b.travellers.duplicate(true)
+	projected.shield_events = []
 	for i in range(int(b.active)+1,b.units.size()):
 		projected.units[i].erase("covering")
 	return finish_round(projected)

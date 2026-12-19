@@ -70,6 +70,7 @@ var workstations: Dictionary = {"weapon": true, "armor": false}
 var learned_recipes: Array = ["sword", "axe", "staff"]
 var manual_draft: Dictionary = {}
 var spatial_state: Dictionary = {} # Optional first-person presentation pose; old saves default safely.
+var _rejected_files := {}
 var hours: int = 8
 var gold: int = 120
 var iron: int = 12
@@ -210,8 +211,10 @@ func character_on_expedition(id: String) -> bool:
 
 func recipe_available(kind: int) -> bool:
 	if kind < 0 or kind >= RECIPES.size(): return false
-	var recipe: Dictionary = RECIPES[kind]
-	return recipe.id in learned_recipes and (recipe.bench_id == "staff" or bool(workstations.get(recipe.bench_id,false)))
+	return _recipe_enabled(RECIPES[kind],learned_recipes,workstations)
+
+func _recipe_enabled(recipe: Dictionary, learned: Array, stations: Dictionary) -> bool:
+	return recipe.id in learned and (recipe.bench_id == "staff" or bool(stations.get(recipe.bench_id,false)))
 
 func available_recipes() -> Array:
 	var result: Array = []
@@ -295,6 +298,7 @@ func repair_orders() -> void:
 		record("Недоступный заказ заменён новым обращением без штрафа известности.")
 
 func item_by_id(id: int) -> Dictionary:
+	if id == -1: return {}
 	for item in items:
 		if int(item.id) == id: return item
 	for group in groups:
@@ -549,12 +553,17 @@ func alive_party() -> Array:
 
 func equipment_items(id: String) -> Array:
 	var result: Array = []
-	if character(id).is_empty(): return result
+	var person := character(id)
+	if person.is_empty(): return result
 	for slot in Equipment.SLOTS:
-		var item: Dictionary = item_by_id(int(character(id).equipment.get(slot,-1)))
+		var equipped := int(person.equipment.get(slot,-1))
+		if equipped == -1: continue
+		var item := item_by_id(equipped)
 		if item.is_empty():
-			for purchase in character(id).get("personal_inventory",[]):
-				if int(purchase.id) == int(character(id).equipment.get(slot,-1)): item = purchase
+			for purchase in person.get("personal_inventory",[]):
+				if int(purchase.id) == equipped:
+					item = purchase
+					break
 		if not item.is_empty(): result.append(item)
 	return result
 
@@ -1400,6 +1409,116 @@ func valid_slice_save(data: Dictionary) -> bool:
 	elif int(active_trip.group) >= 0 and int(data.groups[int(active_trip.group)].trust) < 6: return false
 	return Tactical.valid(data.battle,active_trip,data.characters,data.items)
 
+func _restore_customers(data: Dictionary) -> bool:
+	# JSON sorts dictionary keys and reads recipe numbers as floats. The visitor cursor uses catalog order.
+	var ordered := {}
+	if data.characters.size() != Characters.PEOPLE.size(): return false
+	for definition in Characters.PEOPLE:
+		var id: String = definition[0]
+		var person = data.characters.get(id)
+		if not person is Dictionary or person.get("id") != id: return false
+		if not person.has_all(["name","visual","occupations","needs","wealth","preference","relationship","visits","alive"]): return false
+		if not person.alive is bool or not person.needs is Array or person.needs.is_empty(): return false
+		if not Tactical.integral(person.visits) or person.visits < 0: return false
+		var needs := []
+		for kind in person.needs:
+			if not Tactical.integral(kind) or kind < 0 or kind >= RECIPES.size(): return false
+			if int(kind) not in needs: needs.append(int(kind))
+		person.needs = needs
+		ordered[id] = person
+	data.characters = ordered
+	return true
+
+func _valid_orders(data: Dictionary) -> bool:
+	for order in data.orders:
+		if not order is Dictionary or not order.has_all(["name","kind","reward","due"]): return false
+		if not Tactical.integral(order.kind) or order.kind < 0 or order.kind >= RECIPES.size(): return false
+		if not Tactical.integral(order.reward) or not Tactical.integral(order.due): return false
+		if data.version >= 3 and not data.characters.has(order.get("character_id")): return false
+	return true
+
+func _valid_work(data: Dictionary) -> bool:
+	var job: Dictionary = data.work
+	if job.is_empty(): return true
+	if not job.get("data") is Dictionary or not Tactical.integral(job.get("remaining")) or not Tactical.integral(job.get("total")): return false
+	if job.total < 1 or job.remaining < 0 or job.remaining > job.total: return false
+	var details: Dictionary = job.data
+	match job.get("kind"):
+		"craft":
+			if not Tactical.integral(details.get("kind")) or details.kind < 0 or details.kind >= RECIPES.size(): return false
+			if not Tactical.integral(details.get("quality")) or details.quality < 0 or details.quality >= data.level: return false
+			return details.get("processing","standard") in Equipment.processing_options(int(details.kind))
+		"sell":
+			if not details.get("name") is String or not Tactical.integral(details.get("price")) or not Tactical.integral(details.get("rep")): return false
+			return data.version < 3 or data.characters.has(details.get("character_id"))
+		"buy": return GOODS.has(details.get("resource")) and Tactical.integral(details.get("amount")) and details.amount > 0
+		"workstation": return details.get("id") == "armor"
+		"recruit": return Tactical.integral(details.get("hero")) and details.hero >= 0 and details.hero < data.heroes.size()
+		"supply": return Tactical.integral(details.get("zone")) and details.zone >= 0 and details.zone < data.zones.size()
+		"quest": return details.get("id") is String and details.get("name") is String
+		"siege": return details.get("choice") in ["fight","supply","evacuate"]
+		"upgrade": return data.level < MAX_QUALITY
+		"license","party","war","wait": return true
+	return false
+
+func _valid_inventory(data: Dictionary) -> bool:
+	var version := int(data.version)
+	if not Tactical.integral(data.next_id) or data.next_id < 1: return false
+	var stock: Array = data.items
+	if data.work.get("kind") == "sell":
+		var sale: Dictionary = data.work.data
+		if sale.has("item"):
+			if not sale.item is Dictionary or sale.item.get("owner") != -1 or sale.item.get("owner_id","") != "": return false
+			stock = stock.duplicate()
+			stock.append(sale.item)
+	var seen_items: Dictionary = {}
+	for item in stock:
+		if not item is Dictionary or not item.has_all(["id","kind","quality","power","price","owner","trait","trait_bonus","kills"]): return false
+		if not Tactical.integral(item.id) or item.id <= 0 or item.id >= data.next_id or seen_items.has(int(item.id)): return false
+		if not Tactical.integral(item.kind) or item.kind < 0 or item.kind >= RECIPES.size(): return false
+		seen_items[int(item.id)] = item
+		if item.has("type_id") and not Equipment.TYPES.has(str(item.type_id)): return false
+	if version >= 5:
+		var claimed: Dictionary = {}
+		for id in data.characters:
+			if not data.characters[id].get("personal_inventory",[]) is Array: return false
+			for item in data.characters[id].get("personal_inventory",[]):
+				if not item is Dictionary or not item.has_all(["id","kind","owner_id","slot","type_id","material_id","visual_variant","quality","power","price","trait","trait_bonus","kills","owner"]): return false
+				if not Tactical.integral(item.id) or int(item.id) in [-1,0] or item.id >= data.next_id or seen_items.has(int(item.id)): return false
+				if not Tactical.integral(item.kind) or item.kind < 0 or item.kind >= RECIPES.size(): return false
+				if str(item.owner_id) != str(id) or int(item.owner) != -2: return false
+				seen_items[int(item.id)] = item
+		for item in seen_items.values():
+			if not item.has_all(["type_id","material_id","visual_variant","owner_id","slot"]): return false
+			if str(item.type_id) != str(RECIPES[int(item.kind)].id): return false
+			if not Equipment.MATERIALS.has(str(item.material_id)) or not Equipment.VARIANTS.has(str(item.visual_variant)): return false
+			if version >= 7:
+				if item.get("processing") not in Equipment.processing_options(int(item.kind)): return false
+				if item.visual_variant != item.processing: return false
+			if str(item.slot) != str(Equipment.TYPES[str(item.type_id)].slot): return false
+		for id in data.characters:
+			var person: Dictionary = data.characters[id]
+			if not person.has_all(["class_id","equipment","personal_inventory"]) or not Equipment.CLASSES.has(str(person.class_id)): return false
+			if not person.equipment is Dictionary or not person.equipment.has_all(Equipment.SLOTS): return false
+			for slot in Equipment.SLOTS:
+				if not Tactical.integral(person.equipment[slot]): return false
+				var item_id: int = int(person.equipment[slot])
+				if item_id == -1: continue
+				if claimed.has(item_id) or not seen_items.has(item_id): return false
+				claimed[item_id] = true
+				var item: Dictionary = seen_items[item_id]
+				if item.owner_id != id or item.slot != slot: return false
+		for item in data.items:
+			if not item.has_all(["type_id","material_id","visual_variant","owner_id","slot"]): return false
+			if str(item.owner_id) != "" and not claimed.has(int(item.id)): return false
+			if str(item.owner_id) == "" and int(item.owner) != -1: return false
+			if version >= 7:
+				if not Tactical.integral(item.owner) or not item.owner_id is String: return false
+				var owner := Characters.HERO_IDS.find(item.owner_id)
+				if item.owner != owner or (owner == -1 and item.owner_id != ""): return false
+				if owner >= 0 and (not data.heroes[owner].hired or not data.heroes[owner].alive): return false
+	return true
+
 func import_data(data: Dictionary) -> bool:
 	data = data.duplicate(true)
 	if data.has("spatial_state") and not data.spatial_state is Dictionary: return false
@@ -1423,6 +1542,7 @@ func import_data(data: Dictionary) -> bool:
 			if not data.has(key) or typeof(data[key]) != typeof(get(key)): return false
 		if not data.workstations.has_all(["weapon","armor"]): return false
 		if not data.workstations.weapon is bool or not data.workstations.armor is bool: return false
+		if not RECIPES.any(func(recipe): return _recipe_enabled(recipe,data.learned_recipes,data.workstations)): return false
 	# Reject malformed saves before changing the live state.
 	if int(data.version) >= 3:
 		for key in SOCIAL_KEYS:
@@ -1430,13 +1550,11 @@ func import_data(data: Dictionary) -> bool:
 			if get(key) is int:
 				if not (data[key] is int or data[key] is float): return false
 			elif typeof(data[key]) != typeof(get(key)): return false
-		for id in Characters.create():
-			if not data.characters.has(id) or not data.characters[id] is Dictionary: return false
-			if not data.characters[id].has_all(["id", "name", "visual", "occupations", "needs", "wealth", "preference", "relationship", "visits", "alive"]): return false
+		if not _restore_customers(data): return false
 		if not data.visitor.is_empty():
 			if not data.visitor.has_all(["character_id", "kind", "budget", "preference"]): return false
 			if not data.characters.has(str(data.visitor.character_id)): return false
-			if int(data.visitor.kind) < 0 or int(data.visitor.kind) >= RECIPES.size(): return false
+			if not Tactical.integral(data.visitor.kind) or data.visitor.kind < 0 or data.visitor.kind >= RECIPES.size(): return false
 	for key in SAVE_KEYS:
 		if not data.has(key): return false
 		var current = get(key)
@@ -1454,55 +1572,8 @@ func import_data(data: Dictionary) -> bool:
 			var hero: Dictionary = data.heroes[i]
 			if hero.get("character_id") != id or not hero.alive is bool or not hero.hired is bool: return false
 			if hero.alive != data.characters[id].alive: return false
-	var seen_items: Dictionary = {}
-	for item in data.items:
-		if not item is Dictionary or not item.has_all(["id","kind","quality","power","price","owner","trait","trait_bonus","kills"]): return false
-		if int(item.kind) < 0 or int(item.kind) >= RECIPES.size() or seen_items.has(int(item.id)): return false
-		seen_items[int(item.id)] = true
-		if item.has("type_id") and not Equipment.TYPES.has(str(item.type_id)): return false
-	if int(data.version) >= 5:
-		var claimed: Dictionary = {}
-		var all_items: Array = data.items.duplicate()
-		for id in data.characters:
-			if not data.characters[id].get("personal_inventory",[]) is Array: return false
-			for item in data.characters[id].get("personal_inventory",[]):
-				if not item is Dictionary or not item.has_all(["id","kind","owner_id","slot","type_id","material_id","visual_variant","quality","power","price","trait","trait_bonus","kills","owner"]): return false
-				if int(item.kind) < 0 or int(item.kind) >= RECIPES.size() or seen_items.has(int(item.id)): return false
-				if str(item.owner_id) != str(id) or int(item.owner) != -2: return false
-				seen_items[int(item.id)] = true
-				all_items.append(item)
-		for item in all_items:
-			if not item.has_all(["type_id","material_id","visual_variant","owner_id","slot"]): return false
-			if str(item.type_id) != str(RECIPES[int(item.kind)].id): return false
-			if not Equipment.MATERIALS.has(str(item.material_id)) or not Equipment.VARIANTS.has(str(item.visual_variant)): return false
-			if version >= 7:
-				if item.get("processing") not in Equipment.processing_options(int(item.kind)): return false
-				if item.visual_variant != item.processing: return false
-			if str(item.slot) != str(Equipment.TYPES[str(item.type_id)].slot): return false
-			if int(item.id) >= int(data.next_id): return false
-		for id in data.characters:
-			var person: Dictionary = data.characters[id]
-			if not person.has_all(["class_id","equipment","personal_inventory"]) or not Equipment.CLASSES.has(str(person.class_id)): return false
-			if not person.equipment is Dictionary or not person.equipment.has_all(Equipment.SLOTS): return false
-			for slot in Equipment.SLOTS:
-				var item_id: int = int(person.equipment[slot])
-				if item_id == -1: continue
-				if claimed.has(item_id) or not seen_items.has(item_id): return false
-				claimed[item_id] = true
-				var matched: bool = false
-				for item in all_items:
-					if int(item.id) == item_id:
-						matched = str(item.get("owner_id","")) == str(id) and str(item.get("slot","")) == str(slot)
-				if not matched: return false
-		for item in data.items:
-			if not item.has_all(["type_id","material_id","visual_variant","owner_id","slot"]): return false
-			if str(item.owner_id) != "" and not claimed.has(int(item.id)): return false
-			if str(item.owner_id) == "" and int(item.owner) != -1: return false
-			if version >= 7:
-				if not Tactical.integral(item.owner) or not item.owner_id is String: return false
-				var owner := Characters.HERO_IDS.find(item.owner_id)
-				if item.owner != owner or (owner == -1 and item.owner_id != ""): return false
-				if owner >= 0 and (not data.heroes[owner].hired or not data.heroes[owner].alive): return false
+	if not Tactical.integral(data.level) or data.level < 1 or data.level > MAX_QUALITY: return false
+	if not _valid_orders(data) or not _valid_work(data) or not _valid_inventory(data): return false
 	for group in data.groups:
 		if not group is Dictionary or not group.has_all(["name", "build", "power", "fee", "rep", "trust", "members"]): return false
 	for zone in data.zones:
@@ -1599,16 +1670,28 @@ func import_data(data: Dictionary) -> bool:
 	spatial_state = data.get("spatial_state",{}).duplicate(true)
 	return true
 
+func save_blocked(path: String = SAVE_PATH) -> bool:
+	return _rejected_files.has(path)
+
 func save_game(path: String = SAVE_PATH) -> bool:
+	if save_blocked(path): return false
 	var temporary: String = path + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if not file: return false
-	file.store_string(JSON.stringify(export_data()))
+	var written := file.store_string(JSON.stringify(export_data()))
+	file.flush()
+	var ok := written and file.get_error() == OK
 	file.close()
+	if not ok:
+		DirAccess.remove_absolute(temporary)
+		return false
 	return DirAccess.rename_absolute(temporary, path) == OK
 
 func load_game(path: String = SAVE_PATH) -> bool:
 	if not FileAccess.file_exists(path): return false
-	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
-	if not data is Dictionary: return false
-	return import_data(data)
+	_rejected_files[path] = true
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(path)) != OK or not json.data is Dictionary: return false
+	if not import_data(json.data): return false
+	_rejected_files.erase(path)
+	return true

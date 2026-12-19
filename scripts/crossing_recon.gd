@@ -94,7 +94,7 @@ static func valid_journey(trip: Dictionary) -> bool:
 	for resource in ["gold","iron","wood","salts"]:
 		if trip[resource] != 0: return false
 	if trip.medicine > trip.order.medicine: return false
-	var meals := floori(float(trip.elapsed) / Region.SUPPLY_INTERVAL)
+	var meals := Region.supply_checks(trip.elapsed)
 	for pair in [["food","hunger","rations"],["water","thirst","drinks"]]:
 		var left: int = trip[pair[0]]
 		var missed: int = trip[pair[1]]

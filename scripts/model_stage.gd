@@ -3,12 +3,11 @@ extends RefCounted
 
 const MODEL_ROOT = "res://assets/models3d/"
 const ITEM_TYPES = ["sword", "axe", "staff", "shield"]
+const Equipment = preload("res://scripts/equipment_catalog.gd")
+const LIGHT_BAND := Color("296564")
 
 static func type_id(item: Dictionary) -> String:
 	return str(item.get("type_id", item.get("recipe_id", ITEM_TYPES[clampi(int(item.get("kind",0)),0,3)])))
-
-static func variant_id(item: Dictionary) -> String:
-	return "reinforced" if str(item.get("visual_variant",item.get("processing","standard"))) == "reinforced" else "standard"
 
 static func load_model(path: String) -> Node3D:
 	if ResourceLoader.exists(path):
@@ -33,12 +32,13 @@ static func normalize_anchors(node: Node) -> void:
 
 static func build_item(item: Dictionary) -> Node3D:
 	var type: String = type_id(item)
-	var path: String = MODEL_ROOT + "items/%s_%s.glb" % [type,variant_id(item)]
+	var variant := Equipment.normalize_processing(ITEM_TYPES.find(type),item.get("visual_variant",item.get("processing","standard")))
+	var path: String = MODEL_ROOT + "items/%s_%s.glb" % [type,"standard" if variant == "light" else variant]
 	var model: Node3D = load_model(path)
 	model.name = "Item_%s" % str(item.get("id",-1)).replace("-","n")
 	model.set_meta("item_id",int(item.get("id",-1)))
 	model.set_meta("type_id",type)
-	model.set_meta("visual_variant",variant_id(item))
+	model.set_meta("visual_variant",variant)
 	model.set_meta("material_id",str(item.get("material_id","iron")))
 	model.set_meta("quality",int(item.get("quality",0)))
 	# Physical metal studs identify the instance's quality and existing title.
@@ -58,12 +58,31 @@ static func build_item(item: Dictionary) -> Node3D:
 		material.metallic = 0.65
 		material.roughness = 0.3
 		mark.material_override = material
-		mark.position = Vector3(0,0.07+i*0.035,0.035)
+		mark.position = Vector3((i-(count-1)*0.5)*0.04,0.267,0.056) if type == "shield" else Vector3(0,0.07+i*0.035,0.035)
 		model.add_child(mark)
+	if variant == "light": add_light_band(model)
 	if bool(item.get("treated",false)):
 		model.set_meta("salt_treated",true)
 		tint_treated_metal(model)
 	return model
+
+static func add_light_band(shield: Node3D) -> void:
+	var band := MeshInstance3D.new()
+	band.name = "LightShieldBand"
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 0.011
+	mesh.bottom_radius = 0.011
+	mesh.height = 0.4
+	mesh.radial_segments = 12
+	mesh.rings = 1
+	var material := StandardMaterial3D.new()
+	material.albedo_color = LIGHT_BAND
+	material.roughness = 0.76
+	mesh.material = material
+	band.mesh = mesh
+	band.rotation.z = -PI/2
+	band.position = Vector3(0,-0.092,0.054)
+	shield.add_child(band)
 
 static func tint_treated_metal(node: Node) -> void:
 	if node is MeshInstance3D and node.mesh:

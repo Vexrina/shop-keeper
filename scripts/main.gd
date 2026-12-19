@@ -34,7 +34,6 @@ var practice: Dictionary = {}
 var save_enabled: bool = true
 var message: String = "Утро в новой мастерской. Осмотритесь и подойдите к верстаку."
 var message_time: float = 12.0
-var animation_time: float = 0.0
 var bench: Control
 var sound: AudioStreamPlayer
 var world_view: SubViewport
@@ -204,7 +203,8 @@ func refresh() -> void:
 		if scene == "bench" and bench.stage == "finished" and game.can_act(): bench.reset_recipe(bench.kind)
 	world_view.show_location(scene,game)
 	if scene == "bench": world_view.focus_bench(bench.kind)
-	world_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if game.battle.is_empty() and modal != "practice" else SubViewport.UPDATE_DISABLED
+	var opaque: bool = not game.battle.is_empty() or modal == "practice" or uses_fullscreen_map()
+	world_view.render_target_update_mode = SubViewport.UPDATE_DISABLED if opaque else SubViewport.UPDATE_ALWAYS
 	management_toolbar()
 	if not game.battle.is_empty():
 		modal = "battle"
@@ -285,6 +285,7 @@ func management_toolbar() -> void:
 	button(body,"Заказы и склад  ·  J",toggle_overview)
 	button(body,"Мастерство кузнеца  ·  K",func(): input_paused = false; trigger("upgrade"))
 	button(body,"Пробный бой у парома  ·  B",start_practice).tooltip_text = "Тренировка без изменений в кампании"
+	if game.save_blocked(): button(body,"Летопись",open_ledger.bind(6))
 
 func sync_walk_input() -> void:
 	if not world_view: return
@@ -344,6 +345,9 @@ func button(parent: Node, caption: String, callback: Callable, disabled: bool = 
 	parent.add_child(control)
 	return control
 
+func uses_fullscreen_map() -> bool:
+	return modal == "crossing_map" or (modal == "ledger" and section in [4,5])
+
 func show_modal() -> void:
 	if modal in ["inventory","overview","inspect","orders"]:
 		var display := Display.new()
@@ -359,7 +363,7 @@ func show_modal() -> void:
 	if modal in ["crossing","customer"]:
 		show_dialogue()
 		return
-	var map_page := modal == "crossing_map" or (modal == "ledger" and section in [4,5])
+	var map_page := uses_fullscreen_map()
 	var shade := ColorRect.new()
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.color = Color("101917") if map_page else Color(0.055,0.04,0.025,0.68)
@@ -602,11 +606,17 @@ func _gui_input(event: InputEvent) -> void:
 		if Rect2(18,665,280,39).has_point(at): navigate_room(return_location)
 
 func _process(delta: float) -> void:
-	animation_time += delta
-	if world_view and world_view.walk_active: aim = world_view.aimed_interaction(game)
-	else: aim = {}
-	message_time = maxf(0,message_time-delta)
-	queue_redraw()
+	if world_view and world_view.walk_active:
+		var target: Dictionary = world_view.aimed_interaction(game)
+		if aim != target:
+			aim = target
+			queue_redraw()
+	elif not aim.is_empty():
+		aim = {}
+		queue_redraw()
+	if message_time > 0:
+		message_time = maxf(0,message_time-delta)
+		if message_time == 0: queue_redraw()
 
 func plaque(rect: Rect2, color: Color = Color(0.09,0.075,0.055,0.85)) -> void:
 	var style := StyleBoxFlat.new()
@@ -646,9 +656,9 @@ func _draw() -> void:
 				caption("E  ·  " + str(aim.name),Vector2(410,432),19,GOLD)
 		plaque(Rect2(18,661,1244,40))
 		caption("WASD  ходьба     Shift  бег     E  действие     Esc  пауза     J  заказы и склад     K  мастерство кузнеца     B  пробный бой у парома",Vector2(30,687),15)
-		if message_time > 0:
+		if game.save_blocked() or message_time > 0:
 			plaque(Rect2(18,610,1240,34))
-			caption(message.left(135),Vector2(30,633),14)
+			caption(Ledger.SAVE_WARNING if game.save_blocked() else message.left(135),Vector2(30,633),14)
 		return
 	if message_time > 0 and scene != "bench":
 		plaque(Rect2(20,605,1240,38),Color(0.1,0.08,0.055,0.88))
