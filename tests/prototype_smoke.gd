@@ -1,6 +1,7 @@
 extends SceneTree
 
 const State = preload("res://scripts/campaign_state.gd")
+const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 var failures: int = 0
 var checks: int = 0
 
@@ -45,8 +46,8 @@ func earn(state, target: int) -> void:
 	while state.reputation < target and guard < 100:
 		var kind: int = int(state.orders[0].kind)
 		var recipe: Dictionary = State.RECIPES[kind]
-		while state.iron < int(recipe.iron): state.buy("iron")
-		while state.wood < int(recipe.wood): state.buy("wood")
+		if not MarketVisit.stock(state,"iron",recipe.iron): break
+		if not MarketVisit.stock(state,"wood",recipe.wood): break
 		state.craft(kind, 0)
 		state.sell(state.next_id - 1, true)
 		guard += 1
@@ -224,8 +225,8 @@ func test_full_campaign():
 	state.unlock_party()
 	for index in 3:
 		state.recruit(index)
-		while state.iron < 3: state.buy("iron")
-		while state.wood < 1: state.buy("wood")
+		MarketVisit.stock(state,"iron",3)
+		MarketVisit.stock(state,"wood",1)
 		state.craft(0, 0)
 		state.equip(index, state.next_id - 1)
 	check(state.alive_party().size() == 3, "Trade funds a complete, equipped permanent party")

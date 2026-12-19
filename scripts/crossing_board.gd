@@ -3,12 +3,19 @@ extends Control
 const Rules = preload("res://scripts/tactical_rules.gd")
 const Field = Rules.CrossingBattle
 const Models = preload("res://scripts/model_stage.gd")
+const Motion = preload("res://scripts/character_motion.gd")
 const Landscape = preload("res://scripts/tactical_landscape.gd")
-const TRACKS := {"son":Color("ffcf68"), "passenger_a":Color("78e8d9"), "passenger_b":Color("d9b5ff")}
-const MARKS := {"son":"С","passenger_a":"П1","passenger_b":"П2"}
+const TRACKS := {
+	"son":Color("ffcf68"), "passenger_a":Color("78e8d9"), "passenger_b":Color("d9b5ff"),
+	"cooper":Color("ffcf68"), "weaver":Color("78e8d9"), "miller":Color("d9b5ff")
+}
+const MARKS := {"son":"С","passenger_a":"П1","passenger_b":"П2","cooper":"Б","weaver":"Т","miller":"М"}
 const COMMANDS := {"move":"Шаг","attack":"Удар","cover":"Прикрыть"}
 const COLORS := {"move":Color("83f7de"),"attack":Color("ff7962"),"cover":Color("94c5ff")}
-const SKINS := {"son":"nim","passenger_a":"vera","passenger_b":"teya","press":"ves","cut":"oswin","foe_8":"ves","foe_53":"oswin"}
+const SKINS := {
+	"son":"nim","passenger_a":"vera","passenger_b":"teya","press":"ves","cut":"oswin",
+	"foe_8":"ves","foe_53":"oswin","cooper":"daren","weaver":"vera","miller":"ada"
+}
 const GOLD := Color("ffcd70")
 const SHADOW := Color("091b20cf")
 const CELL_SHADER := """
@@ -104,6 +111,10 @@ func reset_camera() -> void:
 	yaw = -0.31
 	pitch = 0.54
 	distance = 16.9 if Rules.width(battle) == 9 else 11.6
+	if Rules.is_last_ferry(battle):
+		yaw = -0.58
+		pitch = 0.63
+		distance = 17.5
 	frame_map()
 
 func frame_map() -> void:
@@ -353,6 +364,7 @@ func create_actor(unit: Dictionary) -> Node3D:
 	elif traveller:
 		ground.post(model,Vector3(0,1.37,0),0.23,0.105,TRACKS[id],0.87,10)
 	model.rotation.y = -1.17 if enemy else (1.13 if traveller else 0.9)
+	Motion.new().bind(model)
 	return model
 
 func sync_pieces() -> void:
@@ -364,23 +376,27 @@ func sync_pieces() -> void:
 			animations.erase(id)
 		if int(unit.hp) <= 0:
 			if actors.has(id):
-				actors[id].queue_free()
+				var casualty: Node3D = actors[id]
+				var fall := casualty.create_tween()
+				fall.tween_property(casualty,"rotation:x",-1.33,0.23).set_delay(0.13).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+				fall.tween_callback(casualty.queue_free)
 				actors.erase(id)
 			continue
 		var cell := int(unit.cell)
 		var pos := location(cell)
 		var aboard := TRACKS.has(id) and cell == Field.FERRY
 		if aboard:
-			pos.z += (TRACKS.keys().find(id)-1)*0.87
+			pos.z += (Field.traveller_ids(battle).find(id)-1)*0.87
 			pos.x += 0.43
 		if not actors.has(id):
 			actors[id] = create_actor(unit)
 			actors[id].position = pos
 			actors[id].set_meta("hp",unit.hp)
 		var actor: Node3D = actors[id]
+		var rig: Motion = actor.get_node("Motion")
+		rig.set_guard(unit.has("covering"),not actor.has_meta("cell"))
 		var previous: int = actor.get_meta("cell",cell)
 		actor.set_meta("cell",cell)
-		actor.rotation.z = 0.0
 		if aboard: actor.rotation.y = -0.75
 		if previous == cell:
 			actor.position = pos
@@ -394,14 +410,16 @@ func sync_pieces() -> void:
 		var from := location(previous)
 		for step in path:
 			var dest := pos if step == cell else location(step)
-			var direction := dest-from
-			actor.rotation.y = atan2(direction.x,direction.z)
-			tween.tween_property(actor,"position",from.lerp(dest,0.5)+Vector3.UP*0.095,0.11)
-			tween.parallel().tween_property(actor,"rotation:z",0.07,0.11)
-			tween.tween_property(actor,"position",dest,0.11)
-			tween.parallel().tween_property(actor,"rotation:z",0.0,0.11)
+			tween.tween_method(walk_step.bind(actor,rig,from,dest),0.0,1.0,0.22)
 			from = dest
+		if aboard: tween.tween_property(actor,"rotation:y",-0.75,0.12)
 		tween.finished.connect(func(): animations.erase(id); overlay.queue_redraw())
+
+func walk_step(progress: float, actor: Node3D, rig: Motion, from: Vector3, dest: Vector3) -> void:
+	var direction := dest-from
+	actor.rotation.y = atan2(direction.x,direction.z)
+	actor.position = from.lerp(dest,progress)+Vector3.UP*0.018*absf(sin(progress*TAU))
+	rig.walk(progress*TAU)
 
 func show_hit(id: String, loss: int) -> void:
 	if not actors.has(id): return
@@ -414,26 +432,58 @@ func show_hit(id: String, loss: int) -> void:
 	sign.outline_size = 10
 	sign.font_size = 32
 	sign.text = "−%d" % loss
-	sign.position = actors[id].position + Vector3.UP*2.15
+	var struck: Node3D = actors[id]
+	sign.position = struck.position + Vector3.UP*2.15
+	sign.hide()
 	pieces.add_child(sign)
 	var tween := sign.create_tween()
-	tween.tween_property(sign,"position:y",sign.position.y+0.74,1.1).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_callback(func():
+		if is_instance_valid(struck): sign.position = struck.position + Vector3.UP*2.15
+		sign.show()).set_delay(0.13)
+	tween.tween_property(sign,"position:y",0.74,1.1).as_relative().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	tween.parallel().tween_property(sign,"modulate:a",0.0,0.42).set_delay(0.68)
 	tween.parallel().tween_property(sign,"outline_modulate:a",0.0,0.42).set_delay(0.68)
 	tween.tween_callback(sign.queue_free)
 
-func attack_motion(id: String, cell: int) -> void:
+func play_strikes(strikes: Array) -> void:
+	for strike in strikes:
+		var target := location(strike.to)
+		if strike.blocked and actors.has(strike.receiver) and not animations.has(strike.receiver):
+			target = intercept(strike.receiver,location(strike.from),target)
+		attack_motion(strike.attacker,target,strike.blocked)
+		if not actors.has(strike.receiver): continue
+		var rig: Motion = actors[strike.receiver].get_node("Motion")
+		rig.react(strike.blocked,0.13)
+
+func intercept(id: String, source: Vector3, target: Vector3) -> Vector3:
+	var guard: Node3D = actors[id]
+	var origin := guard.position
+	var side := (target-source).cross(Vector3.UP).normalized()
+	if (origin-target).dot(side) < 0: side = -side
+	var stop := target + side*0.62
+	var direction := source-stop
+	guard.rotation.y = atan2(direction.x,direction.z)
+	var motion := guard.create_tween()
+	animations[id] = motion
+	motion.tween_property(guard,"position",stop,0.13).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	motion.tween_property(guard,"position",origin,0.18).set_delay(0.04)
+	motion.finished.connect(func(): animations.erase(id); overlay.queue_redraw())
+	return stop
+
+func attack_motion(id: String, target: Vector3, blocked: bool) -> void:
 	if not actors.has(id): return
 	var actor: Node3D = actors[id]
+	var rig: Motion = actor.get_node("Motion")
 	var origin := actor.position
-	var direction := origin.direction_to(location(cell))
+	var direction := origin.direction_to(target)
 	actor.rotation.y = atan2(direction.x,direction.z)
 	var motion := actor.create_tween()
 	animations[id] = motion
-	motion.tween_property(actor,"position",origin+direction*0.48,0.11)
-	motion.parallel().tween_property(actor,"rotation:z",0.22,0.11)
-	motion.tween_property(actor,"position",origin,0.17)
-	motion.parallel().tween_property(actor,"rotation:z",0.0,0.17)
+	motion.tween_method(rig.attack,0.0,0.6,0.15)
+	var reach := 0.48 if not blocked else (0.25 if rig.axe else 0.02)
+	motion.parallel().tween_property(actor,"position",origin+direction*reach,0.15).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	motion.tween_method(rig.attack,0.6,1.0,0.13)
+	motion.parallel().tween_property(actor,"position",origin,0.13)
 	motion.finished.connect(func(): animations.erase(id); overlay.queue_redraw())
 
 func ring(pos: Vector3, color: Color, radius: float, width: float) -> void:
@@ -457,7 +507,7 @@ func draw_tracks() -> void:
 	for id in forecast.get("travellers",{}):
 		var plan: Dictionary = forecast.travellers[id]
 		if not show_plans and int(plan.cell) != hover_cell: continue
-		var lane := Vector2(4,4) * (TRACKS.keys().find(id)-1)
+		var lane := Vector2(4,4) * (Field.traveller_ids(battle).find(id)-1)
 		var a := point(plan.cell) + lane
 		for dest in plan.path:
 			var b := point(dest) + lane
@@ -493,8 +543,12 @@ func draw_map() -> void:
 			overlay.draw_colored_polygon(PackedVector2Array([at+Vector2(-7,-12),at+Vector2(7,-12),at+Vector2(0,-3)]),GOLD)
 		elif traveller:
 			if unit.cell != Field.FERRY:
-				overlay.draw_circle(at,6,SHADOW)
-				overlay.draw_circle(at,4.0,color)
+				if Rules.is_last_ferry(battle):
+					overlay.draw_circle(at,10,SHADOW)
+					overlay.draw_string(get_theme_default_font(),at+Vector2(-10,5),MARKS[id],HORIZONTAL_ALIGNMENT_CENTER,20,14,color)
+				else:
+					overlay.draw_circle(at,6,SHADOW)
+					overlay.draw_circle(at,4.0,color)
 		else:
 			var bar := Rect2(at-Vector2(17,2),Vector2(34,5))
 			overlay.draw_rect(bar.grow(1.5),SHADOW)
@@ -504,6 +558,8 @@ func draw_map() -> void:
 			overlay.draw_line(point(unit.cell),project(actors[unit.covering].position),COLORS.cover,3.0,true)
 			ring(actors[unit.covering].position,COLORS.cover,0.53,2.5)
 	if Rules.is_crossing(battle):
+		if Rules.is_last_ferry(battle) and not Rules.LastFerry.guided(battle,Field.ROPE):
+			ring(location(Field.ROPE),GOLD,0.68,3.0)
 		var rope := project(location(Field.ROPE)+Vector3(0.47,1.05,0))
 		var diamond := PackedVector2Array([rope+Vector2.UP*8,rope+Vector2.RIGHT*6,rope+Vector2.DOWN*8,rope+Vector2.LEFT*6,rope+Vector2.UP*8])
 		overlay.draw_polyline(diamond,SHADOW,5,true)

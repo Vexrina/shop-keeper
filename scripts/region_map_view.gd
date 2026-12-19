@@ -1,6 +1,7 @@
 extends Control
 
 const Region = preload("res://scripts/region_slice.gd")
+const Supply = preload("res://scripts/supply_rules.gd")
 const Landscape = preload("res://scripts/region_landscape.gd")
 const NODES := {"shop":Vector2(0.13,0.50), "quarry":Vector2(0.5,0.21), "woodlot":Vector2(0.5,0.76), "crossing":Vector2(0.87,0.50)}
 const LABELS := {"shop":"Мастерская", "crossing":"Переправа", "quarry":"Каменоломня", "woodlot":"Лесозаготовка"}
@@ -135,8 +136,35 @@ func _draw() -> void:
 		if not TRACKS.has(route): continue
 		var point := party_point(trip,points,Region.road(route).via)
 		_party(trip,_on_track(tracks[route],point),compact)
+	if campaign.get("supply") is Dictionary:
+		for resource in campaign.supply:
+			_caravan(resource,points,compact)
 	for paint in annotations: paint.call()
 	annotations.clear()
+
+func _caravan(resource: String, points: Dictionary, compact: bool) -> void:
+	var deal: Dictionary = campaign.supply[resource]
+	if not deal.has("due"): return
+	var route: String = Supply.ARTELS[resource].road
+	var remaining: int = deal.due-campaign.hours
+	var road := Region.road(route)
+	var progress := 1.0-absf(1.0-2.0*remaining/Supply.duration(resource,deal.get("group",-1)))
+	if deal.mode == "active":
+		if remaining > road.interval: return
+		progress = float(remaining)/road.interval
+	var point := _on_track(tracks[route],points.shop.lerp(points[road.via],progress))
+	var box := _marker_box(point,Vector2(26 if compact else 57,24),-1 if route == "ridge_cut" else 1)
+	markers.append(box)
+	draw_line(point,box.get_center(),BRASS,2,true)
+	annotations.append(_draw_caravan.bind(box,remaining,compact))
+
+func _draw_caravan(box: Rect2, remaining: int, compact: bool) -> void:
+	draw_rect(box,DARK)
+	draw_rect(box,BRASS,false,1)
+	var center := box.position+Vector2(13,11)
+	draw_rect(Rect2(center+Vector2(-7,-5),Vector2(14,8)),BRASS)
+	for x in [-4,4]: draw_circle(center+Vector2(x,6),2,INK)
+	if not compact: _word("%dч" % remaining,box.position+Vector2(39,12),13,INK)
 
 func _path(route: String, points: Dictionary, compact: bool) -> PackedVector2Array:
 	var middle: Vector2 = points[Region.road(route).via]

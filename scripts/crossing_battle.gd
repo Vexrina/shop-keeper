@@ -2,6 +2,7 @@ extends RefCounted
 
 const Crossing = preload("res://scripts/crossing_state.gd")
 const Recon = preload("res://scripts/crossing_recon.gd")
+const LastFerry = preload("res://scripts/last_ferry.gd")
 const PURPOSE := Recon.RESCUE
 const LAYOUT := "ferry_v1"
 const ROWS := [
@@ -26,6 +27,9 @@ const STARTS := {"son":30, "passenger_a":29, "passenger_b":38}
 const NAMES := {"son":"Сын перевозчицы", "passenger_a":"Первый пассажир", "passenger_b":"Второй пассажир"}
 const TRAVELLER_HP := 4
 
+static func traveller_ids(b: Dictionary) -> Array:
+	return LastFerry.NAMES.keys() if LastFerry.matches(b) else Crossing.TRAVELLERS
+
 static func patrol_positions() -> Array:
 	return PATROL.map(func(foe): return foe.cell)
 
@@ -35,27 +39,35 @@ static func preview(intel: Dictionary) -> Dictionary:
 	return info
 
 static func prepare(b: Dictionary, snapshot: Dictionary) -> bool:
+	if snapshot.get("purpose") == LastFerry.ENCOUNTER:
+		b.layout = LastFerry.LANDING if snapshot.repaired else LastFerry.PIER
+		b.son = snapshot.son
+		b.first_shield = snapshot.first_shield.duplicate(true) if b.son else {}
+		return place_people(b,LastFerry.ENTRY,LastFerry.STARTS,LastFerry.NAMES)
 	var entry = snapshot.get("entry", "pier")
 	var intel = snapshot.get("intel", Crossing.initial().intel)
 	if not Crossing.valid_intel(intel) or entry not in Recon.entries(intel): return false
-	if b.units.size() > ENTRIES[entry].size(): return false
 	b.layout = LAYOUT
 	b.entry = entry
 	b.intel = intel.duplicate(true)
+	return place_people(b,ENTRIES[entry],STARTS,NAMES)
+
+static func place_people(b: Dictionary, positions: Array, starts: Dictionary, names: Dictionary) -> bool:
+	if b.units.size() > positions.size(): return false
 	b.travellers = {}
 	b.tools_carrier = ""
 	b.departed = false
 	b.commands = []
 	b.shield_events = []
-	var seen := Crossing.TRAVELLERS.duplicate()
+	var seen := names.keys()
 	for foe in PATROL: seen.append(foe.id)
 	for i in b.units.size():
 		var unit: Dictionary = b.units[i]
 		if unit.id in seen or int(unit.hp) <= 0: return false
 		seen.append(unit.id)
-		unit.cell = ENTRIES[entry][i]
-	for id in Crossing.TRAVELLERS:
-		b.travellers[id] = {"id":id, "name":NAMES[id], "cell":STARTS[id], "hp":TRAVELLER_HP, "armor":0, "enemy":false}
+		unit.cell = positions[i]
+	for id in names:
+		b.travellers[id] = {"id":id, "name":names[id], "cell":starts[id], "hp":TRAVELLER_HP, "armor":0, "enemy":false}
 	return true
 
 static func traveller_at(b: Dictionary, cell: int) -> Dictionary:
@@ -65,7 +77,7 @@ static func traveller_at(b: Dictionary, cell: int) -> Dictionary:
 	return {}
 
 static func aboard(b: Dictionary) -> Array:
-	return Crossing.TRAVELLERS.filter(func(id): return int(b.travellers[id].cell) == FERRY)
+	return traveller_ids(b).filter(func(id): return int(b.travellers[id].cell) == FERRY)
 
 static func tools_ready(b: Dictionary) -> bool:
 	for unit in b.units:
@@ -86,7 +98,7 @@ static func enemy_order(b: Dictionary, foe: Dictionary, nearby: Array, route: Ca
 		"path":[], "target_id":"", "receiver_id":"", "guard_id":"", "damage":0}
 	if foe.has("recovering"): return order
 	var targets := []
-	for id in Crossing.TRAVELLERS: targets.append(b.travellers[id])
+	for id in traveller_ids(b): targets.append(b.travellers[id])
 	for unit in b.units:
 		if not unit.enemy: targets.append(unit)
 	for target in targets:
@@ -102,18 +114,29 @@ static func enemy_order(b: Dictionary, foe: Dictionary, nearby: Array, route: Ca
 		order.cell = order.path.front()
 	return order
 
+static func boarding_path(b: Dictionary, cell: int, route: Callable) -> Array:
+	# A passenger may queue behind another but may not pass a combatant.
+	if cell == GANGWAY: return [FERRY]
+	var path: Array = route.call(b,cell,GANGWAY,false,true)
+	if b.layout == LastFerry.LANDING:
+		if cell == LastFerry.LOWER_GATE: return [FERRY]
+		var lower: Array = route.call(b,cell,LastFerry.LOWER_GATE,false,true)
+		if not lower.is_empty() and (path.is_empty() or lower.size() < path.size()):
+			path = lower
+	if not path.is_empty(): path.append(FERRY)
+	return path
+
 static func advance_travellers(b: Dictionary, route: Callable, enter: Callable) -> Dictionary:
 	var plans := {}
-	for id in Crossing.TRAVELLERS:
+	var guided := not LastFerry.matches(b) or LastFerry.guided(b,ROPE)
+	for id in traveller_ids(b):
 		var person: Dictionary = b.travellers[id]
 		var cell := int(person.cell)
 		var path := []
 		if b.outcome == "" and cell != FERRY and int(person.hp) > 0:
-			# Queue behind another traveller, even when the last free step is far from the ferry.
-			path = route.call(b, cell, GANGWAY, false, true)
-			if cell == GANGWAY or not path.is_empty():
-				path.append(FERRY)
-				if traveller_at(b,path.front()).is_empty(): enter.call(b,person,path.front())
+			path = boarding_path(b,cell,route)
+			if guided and not path.is_empty() and traveller_at(b,path.front()).is_empty():
+				enter.call(b,person,path.front())
 		plans[id] = {"cell":cell, "next":int(person.cell), "path":path, "hp":int(person.hp),
 			"aboard":cell == FERRY, "will_board":cell != FERRY and int(person.cell) == FERRY}
 	return plans

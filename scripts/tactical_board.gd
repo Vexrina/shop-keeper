@@ -140,7 +140,7 @@ func build() -> void:
 	hero.add_child(bars)
 	place(bars,Vector2.ZERO,Rect2(79,57,117,10))
 	bars.draw.connect(draw_vitals)
-	camera_tips = label(layout,"ПКМ  обзор     ·     Q / E  поворот     ·     Колесо  масштаб     ·     WASD  сдвиг     ·     Home  центр",14,Color("d8e6db"))
+	camera_tips = label(layout,"ПКМ  обзор   ·   Q / E  поворот   ·   Колесо  масштаб   ·   WASD  сдвиг   ·   Home  центр",14,Color("d8e6db"))
 	camera_tips.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	place(camera_tips,Vector2(0.5,1),Rect2(-382,-39,764,25))
 	hints = label(layout,"",17,CREAM)
@@ -230,14 +230,14 @@ func play(action: String, cell: int) -> void:
 func apply_command(action: String, cell: int) -> void:
 	var before := {}
 	for id in roster: before[id] = int(roster[id].hp)
-	var actor: String = battle.units[int(battle.active)].id
-	if not Rules.act(battle,action,cell): return
+	var strikes := []
+	if not Rules.act(battle,action,cell,strikes): return
 	show_camera_help = false
 	var result := Rules.result(battle)
 	show_damage(before)
 	if result.is_empty():
 		refresh()
-		if action == "attack": chart.attack_motion(actor,cell)
+		chart.play_strikes(strikes)
 	else:
 		chart.clear_highlights()
 		layout.hide()
@@ -254,7 +254,16 @@ func refresh() -> void:
 	chart.show_turn(battle,Rules.forecast(battle),Rules.actions(battle))
 	rounds.text = ("ТРЕНИРОВКА    /    " if practice else "")+"РАУНД  %d" % battle.round
 	objective.text = "Одолейте дозор"
-	if crossing:
+	if Rules.is_last_ferry(battle):
+		rounds.text = "ПОСЛЕДНИЙ РЕЙС    /    " + rounds.text
+		var order := "Прикройте посадку"
+		if not battle.travellers.values().any(func(p): return p.hp > 0 and p.cell != Field.FERRY):
+			order = "Отчальте у каната"
+		elif not Rules.LastFerry.guided(battle,Field.ROPE):
+			order = "Займите круг у каната"
+		elif battle.son: order = "Сын ведёт семьи к воде"
+		objective.text = "Семей на борту %d/3    ·    %s" % [Field.aboard(battle).size(),order]
+	elif crossing:
 		var count := Field.aboard(battle).size()
 		objective.text = "На борту %d/3    ·    %s" % [count,"К канату" if count == 3 else "Защитите путь к парому"]
 	status.text = active.name
@@ -279,7 +288,11 @@ func update_plans() -> void:
 	for child in plans_panel.get_children():
 		plans_panel.remove_child(child)
 		child.queue_free()
-	heading = label(plans_panel,Field.Recon.ENTRIES[battle.entry] if crossing else "Отряд",19,Palette.GOLD)
+	var title := "Отряд"
+	if Rules.is_last_ferry(battle):
+		title = "Пристань и нижний настил" if battle.layout == Rules.LastFerry.LANDING else "Только пристань"
+	elif crossing: title = Field.Recon.ENTRIES[battle.entry]
+	heading = label(plans_panel,title,19,Palette.GOLD)
 	for unit in battle.units:
 		if unit.hp <= 0 or unit.enemy: continue
 		var gear: String = Equipment.CLASSES[unit.class_id].name
@@ -289,7 +302,7 @@ func update_plans() -> void:
 	if crossing:
 		show_passengers(chart.forecast)
 		show_patrol(chart.forecast)
-		label(plans_panel,"Канат  ·  %s      %s" % [coord(Field.ROPE),tools_message()],14,Palette.GOLD)
+		label(plans_panel,"Канат  ·  %s      %s" % [coord(Field.ROPE),pier_message()],14,Palette.GOLD)
 	var hint := label(plans_panel,"Высота +1 к удару вниз    ·    Кусты −1 к урону\nВязкая земля 2 ОД    ·    Огонь −2 зд.",14,TEAL)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	plans_panel.get_parent().reset_size()
@@ -340,7 +353,7 @@ func show_passengers(plans: Dictionary) -> void:
 	var header := row(people)
 	label(header,"После дозора · шаг к парому",17,CREAM).size_flags_horizontal = SIZE_EXPAND_FILL
 	label(header,"На борту %d/3" % Field.aboard(battle).size(),16,Color("ffd582"))
-	for id in CrossingMap.TRACKS:
+	for id in Field.traveller_ids(battle):
 		var person: Dictionary = battle.travellers[id]
 		var plan: Dictionary = plans.travellers[id]
 		var line := row(people)
@@ -378,7 +391,9 @@ func show_patrol(plans: Dictionary) -> void:
 		if unit.has("covering"):
 			label(patrol,"Щит  ·  %s → %s" % [unit.name,roster[unit.covering].name],16,TEAL)
 
-func tools_message() -> String:
+func pier_message() -> String:
+	if Rules.is_last_ferry(battle):
+		return "Сын ведёт очередь" if battle.son else "Для посадки держите бойца у каната"
 	if battle.tools_carrier == "": return "Ящик на %s  ·  Донесите его до каната." % coord(Field.TOOLS)
 	var carrier: Dictionary = roster[battle.tools_carrier]
 	if carrier.hp <= 0: return "Ящик потерян."
@@ -403,6 +418,8 @@ func show_command(command: Dictionary) -> void:
 			var path := PackedStringArray([coord(active.cell)])
 			for cell in command.path: path.append(coord(cell))
 			lines.append("%s  ·  %s" % [" → ".join(path),chart.terrain_name(command.cell)])
+			if Rules.is_last_ferry(battle) and not battle.son and command.cell == Field.ROPE:
+				lines.append("Семьи начнут посадку")
 		"cover":
 			lines.append("Под защитой · %s     Удар примет %s" % [roster[command.target_id].name,active.name])
 			var projected := battle.duplicate(true)
@@ -439,15 +456,19 @@ func show_damage(before: Dictionary) -> void:
 
 func ask_departure(command: Dictionary) -> void:
 	if fight_menu.get_parent().visible: toggle_menu()
+	if plans_panel.get_parent().visible: toggle_plans()
 	pending = command
 	sync_overlay()
 	layout.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	layout.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
 	warning = PanelContainer.new()
 	var shade := StyleBoxFlat.new()
-	shade.bg_color = Color("102726d9")
+	shade.bg_color = Color.TRANSPARENT if Rules.is_last_ferry(battle) else Color("102726d9")
 	warning.add_theme_stylebox_override("panel",shade)
 	add_child(warning)
+	if Rules.is_last_ferry(battle):
+		confirm_last_ferry(command)
+		return
 	var center := CenterContainer.new()
 	warning.add_child(center)
 	var dialog := panel(center,Color("152a27"),28)
@@ -475,6 +496,30 @@ func ask_departure(command: Dictionary) -> void:
 	var cancel := control(buttons,"Отмена",cancel_warning,TEAL)
 	var decision := "Отчалить · %d ОД" % command.cost if depart else "Уйти без парома"
 	control(buttons,decision,confirm_departure,RED)
+	cancel.focus_mode = FOCUS_ALL
+	cancel.grab_focus()
+
+func confirm_last_ferry(command: Dictionary) -> void:
+	var dock := VBoxContainer.new()
+	dock.alignment = BoxContainer.ALIGNMENT_END
+	warning.add_child(dock)
+	var prompt := row(panel(dock,Color("152a27"),28))
+	var summary := VBoxContainer.new()
+	summary.size_flags_horizontal = SIZE_EXPAND_FILL
+	prompt.add_child(summary)
+	var depart: bool = command.action == "depart"
+	var aboard: Array = command.rescue_result.rescued
+	if depart:
+		var shore := Field.traveller_ids(battle).filter(func(id): return id not in aboard)
+		label(summary,"На борту %d/3   ·   %s" % [aboard.size(),list_people(aboard)],18,TEAL)
+		if not shore.is_empty(): label(summary,"Останутся на берегу   ·   " + list_people(shore),18,RED)
+		else: label(summary,"Все семьи готовы к отплытию.",18,CREAM)
+	else:
+		label(summary,"Отступить к каравану?",20,RED)
+		label(summary,"Паром останется у причала. Семьи не отплывут.",18,CREAM)
+	var cancel := control(prompt,"Отмена",cancel_warning,TEAL)
+	var action := "Отчалить · %d ОД" % command.cost if depart else "Уйти без парома"
+	control(prompt,action,confirm_departure,Palette.GOLD if depart and aboard.size() == battle.travellers.size() else RED)
 	cancel.focus_mode = FOCUS_ALL
 	cancel.grab_focus()
 

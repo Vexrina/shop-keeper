@@ -1,6 +1,7 @@
 extends "res://scripts/shop_world.gd"
 ## First-person shop. Rendering assets and campaign rules remain shared.
 const Player = preload("res://scripts/player_controller.gd")
+const Motion = preload("res://scripts/character_motion.gd")
 const LABELS = {"bakery":"Купить еду", "ironworks":"Купить железо", "timberyard":"Купить древесину", "staff_bench":"Стол чар · посохи", "bench":"Оружейный верстак · мечи и топоры", "armor_bench":"Бронный верстак", "inventory":"Склад изделий", "upgrade":"Мастерство кузнеца · K", "party":"Люди и снаряжение", "shop":"В торговый зал", "workshop":"В мастерскую", "orders":"Доска заказов", "customer":"Поговорить с посетителем", "city":"Поставки и городские дела", "map":"Карта походов", "journal":"Письма и поручения", "wait":"Отдохнуть 6 часов"}
 var player: CharacterBody3D
 var studio_camera: Camera3D
@@ -63,6 +64,9 @@ func show_location(value: String, game) -> void:
 			player.eye.rotation.x = float(saved.pitch)
 		else: player.spawn(Vector3(-1.6,0.12,2.8),0.65)
 	preload("res://scripts/apprentice_actor.gd").sync(room,game)
+	for point in room_targets:
+		if point.id in ["ironworks","timberyard","bakery","city"]:
+			point.name = game.Supply.closed_text() if game.Supply.until_open(game.hours) else LABELS[point.id]
 	view_mode = value
 	if is_walking():
 		camera = player.camera
@@ -99,6 +103,7 @@ func show_location(value: String, game) -> void:
 		if not person.is_empty():
 			resident = ModelStage.build_character(person,gear)
 			room.add_child(resident)
+			Motion.new().bind(resident)
 			set_route_position(start,resident,true)
 			arrival = resident.create_tween()
 			if delay > 0: arrival.tween_interval(delay)
@@ -156,6 +161,10 @@ func set_route_position(progress: float, actor: Node3D, entering: bool) -> void:
 	var from: Vector3 = VISITOR_ROUTE[segment]
 	var to: Vector3 = VISITOR_ROUTE[segment+1]
 	actor.position = from.lerp(to,progress-segment)
+	var distance := from.distance_to(actor.position)
+	for i in segment: distance += VISITOR_ROUTE[i].distance_to(VISITOR_ROUTE[i+1])
+	var motion: Motion = actor.get_node("Motion")
+	motion.walk(0.0 if progress == VISITOR_ROUTE.size()-1 else distance*TAU/(1.32 if entering else -1.32))
 	var direction := to-from if entering else from-to
 	actor.rotation.y = atan2(direction.x,direction.z)
 	actor.set_meta("route_progress",progress)

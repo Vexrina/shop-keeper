@@ -1,6 +1,7 @@
 extends SceneTree
 
 const State = preload("res://scripts/campaign_state.gd")
+const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 const Craft = preload("res://tests/craft_methods.gd")
 var failures := 0
 var checks := 0
@@ -54,8 +55,8 @@ func run() -> void:
 	check(state.workstations.armor and state.recipe_available(3) and state.gold == before-90,"Armor station unlocks independently of quality")
 	check(state.level == 1,"Station does not grant quality levels")
 	check(int(state.orders[0].kind) == 3,"The unlocked shield introduces an achievable new order")
-	while state.iron < 3: state.buy("iron")
-	while state.wood < 2: state.buy("wood")
+	MarketVisit.stock(state,"iron",3)
+	MarketVisit.stock(state,"wood",2)
 	var old_iron: int = state.iron
 	state.craft(3,0,"reinforced")
 	var shield: Dictionary = state.item_by_id(state.next_id-1)

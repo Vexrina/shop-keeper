@@ -3,6 +3,7 @@ extends SceneTree
 const Craft = preload("res://tests/craft_methods.gd")
 
 const State = preload("res://scripts/campaign_state.gd")
+const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 const Recon = State.Recon
 const Contract = State.Contract
 const Tactical = State.Tactical
@@ -103,8 +104,8 @@ func capture(filename: String) -> void:
 	check(image.save_png(captures.path_join(filename + ".png")) == OK,"Captured " + filename)
 
 func stock(iron: int, wood: int) -> void:
-	if game.iron < iron: game.buy("iron")
-	if game.wood < wood: game.buy("wood")
+	MarketVisit.stock(game,"iron",iron)
+	MarketVisit.stock(game,"wood",wood)
 	check(game.iron >= iron and game.wood >= wood,"Supplies bought with earned gold")
 
 func check_dialogue(who: String) -> void:
@@ -436,7 +437,7 @@ func interrupted_craft() -> void:
 		stock(3,1)
 		game.craft(0,0)
 		game.sell(game.next_id - 1)
-	for i in 2: game.buy("iron")
+	for i in 2: MarketVisit.buy(game,"iron")
 	stock(8,4)
 	State.Apprentice.specialize(game)
 	for i in 2: State.Apprentice.enqueue(game,0)

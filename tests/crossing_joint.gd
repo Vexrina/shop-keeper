@@ -1,6 +1,7 @@
 extends SceneTree
 
 const State = preload("res://scripts/campaign_state.gd")
+const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 const Rules = preload("res://scripts/tactical_rules.gd")
 const Field = preload("res://scripts/crossing_battle.gd")
 const Contract = preload("res://scripts/crossing_contract.gd")
@@ -29,8 +30,8 @@ func reject(game, data: Dictionary, label: String) -> void:
 
 func craft(game, kind: int, processing := "standard") -> void:
 	var cost: Vector2i = game.material_cost(kind,0,processing)
-	if game.iron < cost.x: game.buy("iron")
-	if game.wood < cost.y: game.buy("wood")
+	MarketVisit.stock(game,"iron",cost.x)
+	MarketVisit.stock(game,"wood",cost.y)
 	check(game.craft_reason(kind,0,processing) == "", "Available recipe")
 	game.craft(kind,0,processing)
 
@@ -42,8 +43,8 @@ func prepare():
 		craft(game,game.orders[0].kind)
 		game.sell(game.next_id - 1,true)
 		if i >= 4 and game.gold >= 360:
-			if game.wood < 4: game.buy("wood")
-			if game.iron < 5: game.buy("iron")
+			MarketVisit.stock(game,"wood",4)
+			MarketVisit.stock(game,"iron",5)
 	game.unlock_expeditions()
 	game.unlock_party()
 	for i in 3: game.recruit(i)
@@ -275,8 +276,8 @@ func automatic(game, group: int) -> void:
 	if game.visitor.character_id == "nim":
 		craft(game,0)
 		game.sell(game.next_id - 1)
-	for i in 2: game.buy("iron")
-	game.buy("wood")
+	for i in 2: MarketVisit.buy(game,"iron")
+	MarketVisit.buy(game,"wood")
 	State.Apprentice.specialize(game)
 	for i in 2: State.Apprentice.enqueue(game,0)
 	check(game.production.queue.size() == 2, "Two paid commissions for Nim")

@@ -5,6 +5,7 @@ const MODEL_ROOT = "res://assets/models3d/"
 const ITEM_TYPES = ["sword", "axe", "staff", "shield"]
 const Equipment = preload("res://scripts/equipment_catalog.gd")
 const LIGHT_BAND := Color("296564")
+const STOCK_COLORS := {"ash":Color("d99b58"),"linden":Color("f2d89a"),"fine_steel":Color("91c9ef")}
 
 static func type_id(item: Dictionary) -> String:
 	return str(item.get("type_id", item.get("recipe_id", ITEM_TYPES[clampi(int(item.get("kind",0)),0,3)])))
@@ -61,10 +62,26 @@ static func build_item(item: Dictionary) -> Node3D:
 		mark.position = Vector3((i-(count-1)*0.5)*0.04,0.267,0.056) if type == "shield" else Vector3(0,0.07+i*0.035,0.035)
 		model.add_child(mark)
 	if variant == "light": add_light_band(model)
+	if item.get("material_id") in STOCK_COLORS: apply_stock(model,item.material_id)
 	if bool(item.get("treated",false)):
 		model.set_meta("salt_treated",true)
 		tint_treated_metal(model)
 	return model
+
+static func apply_stock(model: Node3D, key: String) -> void:
+	var metal := key == "fine_steel"
+	for part in model.find_children("*","MeshInstance3D",true,false):
+		var title := str(part.name)
+		if metal and title not in ["Blade","AxeHead","Rim"]: continue
+		if not metal and title not in ["ShieldCore","Handle"]: continue
+		for i in part.mesh.get_surface_count():
+			var source := part.get_active_material(i) as StandardMaterial3D
+			if not source: continue
+			if metal and not "Forged steel" in source.resource_name: continue
+			if not metal and not "Warm oak" in source.resource_name: continue
+			var surface: StandardMaterial3D = source.duplicate()
+			surface.albedo_color = STOCK_COLORS[key]
+			part.set_surface_override_material(i,surface)
 
 static func add_light_band(shield: Node3D) -> void:
 	var band := MeshInstance3D.new()

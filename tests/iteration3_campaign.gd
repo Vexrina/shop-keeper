@@ -1,5 +1,6 @@
 extends SceneTree
 const State = preload("res://scripts/campaign_state.gd")
+const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 const TEST_SAVE = "user://iteration3_campaign_test.json"
 var checks: int = 0
 var failures: int = 0
@@ -40,11 +41,7 @@ func finish_trips(state) -> void:
 func stock_for(state, kind: int) -> bool:
 	var recipe: Dictionary = State.RECIPES[kind]
 	for resource in ["iron", "wood"]:
-		var guard: int = 0
-		while int(state.get(resource)) < int(recipe[resource]) and guard < 20:
-			state.buy(resource)
-			guard += 1
-		if int(state.get(resource)) < int(recipe[resource]): return false
+		if not MarketVisit.stock(state,resource,recipe[resource]): return false
 	return true
 
 func commission(state) -> bool:
@@ -97,9 +94,9 @@ func test_campaign(legacy_version: int = 0) -> void:
 		state.craft(0, 0)
 		state.equip(i, state.next_id - 1)
 	check(state.alive_party().size() == 3, "Trade finances three equipped permanent heroes")
-	if state.food < 5: state.buy("food")
-	if state.water < 5: state.buy("water")
-	if state.medicine < 1: state.buy("medicine")
+	MarketVisit.stock(state,"food",5)
+	MarketVisit.stock(state,"water",5)
+	MarketVisit.stock(state,"medicine",1)
 	state.depart(0, -1, 5, 5, 1, "personal")
 	finish_trips(state)
 	check(state.personal_done and state.completed >= 2, "Personal mission remains completable after workshop expansion")

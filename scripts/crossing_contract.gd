@@ -2,6 +2,7 @@ extends RefCounted
 
 const Crossing = preload("res://scripts/crossing_state.gd")
 const Equipment = preload("res://scripts/equipment_catalog.gd")
+const Materials = preload("res://scripts/material_rules.gd")
 const FIRST_PRICE := 70
 const SECOND_PRICE := 80
 const DEPOSIT := 20
@@ -26,7 +27,9 @@ static func _shield_reason(game, item_id: int) -> String:
 static func _take_shield(game, item_id: int) -> Dictionary:
 	var item: Dictionary = game.item_by_id(item_id)
 	game.items.erase(item)
-	return {"id":item_id, "processing":item.processing, "quality":int(item.quality)}
+	var shield := {"id":item_id, "processing":item.processing, "quality":int(item.quality)}
+	if item.material_id in Materials.SPECIAL: shield.material_id = item.material_id
+	return shield
 
 static func first_reason(game, item_id: int) -> String:
 	if game.crossing.contract.stage != "offer": return "Щит для сына уже передан."
@@ -232,7 +235,11 @@ static func valid_save(data: Dictionary) -> bool:
 	var issued := {}
 	for shield in [contract.first_shield, contract.second_shield]:
 		if shield.is_empty(): continue
-		if shield.size() != 3 or not shield.has_all(["id", "processing", "quality"]): return false
+		if not shield.has_all(["id", "processing", "quality"]): return false
+		if shield.has("material_id"):
+			if data.version < 8 or shield.size() != 4 or shield.material_id not in ["fine_steel","linden"]: return false
+			if shield.material_id == "linden" and shield.processing != "light": return false
+		elif shield.size() != 3: return false
 		if not _whole(shield.id) or shield.id < 1 or shield.id >= data.next_id or issued.has(int(shield.id)): return false
 		if not _whole(shield.quality) or shield.quality < 0 or shield.quality >= data.level: return false
 		if shield.processing not in Equipment.SHIELD_PROCESSING: return false

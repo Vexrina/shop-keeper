@@ -9,7 +9,11 @@ const Contract = preload("res://scripts/crossing_contract.gd")
 const Recon = preload("res://scripts/crossing_recon.gd")
 const Captains = preload("res://scripts/crossing_captains.gd")
 const CrossingAuto = preload("res://scripts/crossing_auto.gd")
-const SAVE_VERSION := 7
+const Siege = preload("res://scripts/siege_rules.gd")
+const Materials = preload("res://scripts/material_rules.gd")
+const Returns = preload("res://scripts/return_orders.gd")
+const Supply = preload("res://scripts/supply_rules.gd")
+const SAVE_VERSION := 8
 const MAX_QUALITY := 3
 const UPGRADE_HOURS := 6
 const ARMOR_COST := 90
@@ -56,6 +60,8 @@ var battle: Dictionary = {}
 var applied_results: Array = []
 var known_places: Array = []
 var production: Dictionary = Apprentice.initial()
+var supply: Dictionary = Supply.initial()
+var materials: Dictionary = Materials.initial()
 var crossing: Dictionary = Crossing.initial()
 var characters: Dictionary = {}
 var visitor: Dictionary = {}
@@ -145,10 +151,11 @@ func has_event() -> bool:
 	return false
 
 func can_act() -> bool:
-	return phase < 4 and work.is_empty() and not has_event()
+	return phase < 4 and battle.is_empty() and work.is_empty() and not has_event()
 
 func blocked_reason() -> String:
 	if phase == 4: return "Кампания завершена. Итоги — в летописи."
+	if not battle.is_empty(): return "Сначала завершите бой."
 	if has_event(): return "Время остановлено: сначала решите событие экспедиции."
 	return "Сначала завершите начатое дело."
 
@@ -188,6 +195,7 @@ func character(id: String) -> Dictionary:
 	return characters.get(id, {})
 
 func occupation(id: String) -> String:
+	if Tactical.is_last_ferry(battle) and battle.units.any(func(unit): return unit.id == id): return "battle"
 	if character(id).is_empty() or not character(id).alive: return "dead"
 	if character_on_expedition(id):
 		var trip := expedition_by_id(int(battle.get("trip_id",-1)))
@@ -205,6 +213,7 @@ func character_available(id: String) -> bool:
 	return assignment in ["free","visitor"] or (assignment == "party" and hero_index(id) == -1)
 
 func character_on_expedition(id: String) -> bool:
+	if Supply.escorts(self,id): return true
 	for expedition in expeditions:
 		if id in expedition_roster(expedition): return true
 	return false
@@ -312,6 +321,7 @@ func available_items() -> Array:
 
 func item_name(item: Dictionary) -> String:
 	var finishes: PackedStringArray = []
+	if item.get("material_id") in Materials.SPECIAL: finishes.append(item_material(item))
 	for affix in item.get("affixes",[]):
 		if Apprentice.AFFIXES.has(affix): finishes.append(Apprentice.AFFIXES[affix])
 	var suffix := " · " + ", ".join(finishes) if not finishes.is_empty() else ""
@@ -326,7 +336,7 @@ func begin_work(kind: String, duration: int, data: Dictionary = {}) -> String:
 	return continue_work()
 
 func continue_work() -> String:
-	if has_event(): return blocked_reason()
+	if has_event() or not battle.is_empty(): return blocked_reason()
 	while not work.is_empty() and phase < 4:
 		if int(work.remaining) <= 0:
 			var done: Dictionary = work.duplicate(true)
@@ -345,11 +355,14 @@ func finish_work(kind: String, data: Dictionary) -> void:
 			var recipe: Dictionary = RECIPES[int(data.kind)]
 			var quality: int = int(data.quality)
 			var processing: String = data.get("processing","standard")
-			var stats := Equipment.craft_stats(recipe, quality, processing)
+			var material: String = data.get("material","")
+			var stats := Materials.stats(materials,recipe,quality,processing,material)
 			items.append({"id": next_id, "kind": data.kind, "quality": quality, "power": stats.power, "price": stats.price, "owner": -1, "trait": "", "trait_bonus": 0, "kills": 0})
 			var item: Dictionary = items.back()
 			item.recipe_id = recipe.id
 			item.processing = processing
+			if not material.is_empty(): item.material_id = material
+			if data.get("manual",false): Materials.practice(self,recipe.id)
 			Equipment.normalize(item, RECIPES)
 			next_id += 1
 			var craft_key: String = "%d:%d" % [int(data.kind), quality]
@@ -357,6 +370,7 @@ func finish_work(kind: String, data: Dictionary) -> void:
 				craft_history[craft_key] = true
 				craft_reputation += 1
 			record("Выкован %s, качество %d." % [recipe.name, quality + 1])
+		"repair": Returns.finish(self,data)
 		"buy":
 			set(str(data.resource), int(get(str(data.resource))) + int(data.amount))
 			record("Доставлено %d ед. %s." % [data.amount, GOODS[str(data.resource)].name])
@@ -366,6 +380,7 @@ func finish_work(kind: String, data: Dictionary) -> void:
 			reputation += int(data.rep)
 			var id: String = str(data.get("character_id", ""))
 			if not character(id).is_empty():
+				Returns.sold(self,character(id),data)
 				character(id).relationship = int(character(id).relationship) + int(data.get("relationship", 0))
 				var sale_key: String = str(data.get("sale_key", ""))
 				sale_history[sale_key] = int(sale_history.get(sale_key, 0)) + 1
@@ -398,6 +413,7 @@ func finish_work(kind: String, data: Dictionary) -> void:
 			for item in equipment_items(id):
 				if character(id).personal_inventory.has(item):
 					character(id).personal_inventory.erase(item)
+					item.erase("return_at")
 					items.append(item)
 				item.owner = int(data.hero)
 			sync_legacy_equipment(id)
@@ -429,8 +445,11 @@ func finish_work(kind: String, data: Dictionary) -> void:
 		"wait": record("Отдых завершён. Новости с дорог внесены в летопись.")
 	if orders.is_empty(): new_orders()
 
-func material_cost(kind: int, quality: int, processing: String = "standard") -> Vector2i:
-	return Equipment.craft_stats(RECIPES[kind], quality, processing).cost
+func craft_plan(kind: int, quality: int, processing := "standard", material := "") -> Dictionary:
+	return Materials.stats(materials,RECIPES[kind],quality,processing,material)
+
+func material_cost(kind: int, quality: int, processing := "standard", material := "") -> Vector2i:
+	return craft_plan(kind,quality,processing,material).cost
 
 func material_shortage(cost: Vector2i) -> String:
 	var parts := PackedStringArray()
@@ -438,32 +457,33 @@ func material_shortage(cost: Vector2i) -> String:
 	if wood < cost.y: parts.append("дерево ×%d" % (cost.y-wood))
 	return "" if parts.is_empty() else "Не хватает: " + ", ".join(parts)
 
-func craft_reason(kind: int, quality: int, processing: String = "standard") -> String:
+func craft_reason(kind: int, quality: int, processing := "standard", material := "") -> String:
 	if not can_act(): return blocked_reason()
 	if not recipe_available(kind) or quality < 0 or quality >= level: return "Рецепт или качество недоступны."
 	if Apprentice.bench_reserved(self,RECIPES[kind].bench_id): return "Верстак занят учеником."
 	if processing not in Equipment.processing_options(kind): return "Неизвестная обработка."
-	return material_shortage(material_cost(kind,quality,processing))
+	if material != "" and not materials.learned.has(material): return "Сначала выполните пробный заказ."
+	if not Materials.fits(kind,processing,material): return "Материал не подходит к изделию."
+	var plan := craft_plan(kind,quality,processing,material)
+	if gold < plan.gold: return "На заготовку нужно %d золота." % plan.gold
+	return material_shortage(plan.cost)
 
-func craft(kind: int, quality: int, processing: String = "standard") -> String:
-	var reason: String = craft_reason(kind,quality,processing)
+func craft(kind: int, quality: int, processing := "standard", material := "") -> String:
+	var reason := craft_reason(kind,quality,processing,material)
 	if reason != "": return reason
-	var stats := Equipment.craft_stats(RECIPES[kind], quality, processing)
-	iron -= stats.cost.x
-	wood -= stats.cost.y
+	var stats := craft_plan(kind,quality,processing,material)
+	Materials.consume(self,stats,material)
 	manual_draft = {}
-	return begin_work("craft", stats.hours, {"kind": kind, "quality": quality,"processing":processing})
+	return begin_work("craft",stats.hours,{"kind":kind,"quality":quality,"processing":processing,"material":material,"manual":true})
 
 func goods_price(resource: String) -> int:
 	return int(GOODS[resource].price) + (5 if phase >= 2 else 0)
 
 func buy(resource: String) -> String:
-	if not can_act(): return blocked_reason()
-	if not GOODS.has(resource): return "Неизвестный товар."
+	var reason := Supply.buy_reason(self,resource)
+	if reason != "": return reason
 	var goods: Dictionary = GOODS[resource]
-	var price: int = goods_price(resource)
-	if gold < price: return "Недостаточно золота."
-	gold -= price
+	gold -= goods_price(resource)
 	return begin_work("buy", 1, {"resource": resource, "amount": goods.amount})
 
 func sell(id: int, as_order: bool = false) -> String:
@@ -786,7 +806,8 @@ func advance_hour() -> void:
 	repair_orders()
 	if not orders.is_empty() and hours > int(orders[0].due):
 		reputation = maxi(0, reputation - 2)
-		record("Заказ просрочен. Репутация −2.")
+		Returns.missed(self,orders[0])
+		record("%s · заказ просрочен. Известность −2, отношения −1." % orders[0].name)
 		new_orders()
 	for expedition in expeditions.duplicate():
 		reporting_party = expedition_name(expedition)
@@ -794,6 +815,7 @@ func advance_hour() -> void:
 		reporting_party = ""
 	expeditions = expeditions.filter(func(value): return not value.finished)
 	if phase == 2: update_front()
+	Supply.tick(self)
 
 func tick_expedition(expedition: Dictionary) -> void:
 	if not expedition.event.is_empty() or expedition.finished: return
@@ -996,6 +1018,7 @@ func battle_board(trip: Dictionary) -> Dictionary:
 
 func finish_battle(result: Dictionary) -> String:
 	if battle.is_empty() or result.is_empty() or result != Tactical.result(battle): return "Нет результата боя."
+	if Tactical.is_last_ferry(battle): return Siege.finish(self,result)
 	var trip := expedition_by_id(int(battle.trip_id))
 	if trip.is_empty() or not apply_battle_result(trip, battle): return "Результат уже учтён или относится к другой встрече."
 	battle = {}
@@ -1201,52 +1224,30 @@ func update_front() -> void:
 					record("%s: доступ к зоне закрыт наступлением. Поход прекращён; отряд возвращается с текущим грузом." % expedition_name(expedition))
 	if all_lost or age >= 144:
 		phase = 3
+		Supply.siege(self)
 		for expedition in expeditions: start_return(expedition)
 		record("Осада города. Дальние походы прекращены, отряды отозваны. Мэр просит помочь страже и подготовить эвакуацию.")
 
 func supply_zone(index: int) -> String:
-	if not can_act(): return blocked_reason()
-	if phase != 2 or index < 0 or index >= zones.size() or zones[index].control != "friendly" or int(zones[index].delay) >= 36: return "Снабжение недоступно: зона закрыта или достигнут предел задержки."
-	if iron < 3 or food < 4: return "Обоз требует 3 железа и 4 еды."
+	var reason := Supply.zone_reason(self,index)
+	if reason != "": return reason
 	iron -= 3
 	food -= 4
 	return begin_work("supply", 4, {"zone": index})
 
 func town_quest(id: String) -> String:
-	if not can_act(): return blocked_reason()
-	if id in quest_flags: return "Поручение уже выполнено."
-	var name: String
-	match id:
-		"residents":
-			if food < 4: return "Нужно 4 еды."
-			food -= 4
-			name = "Хлеб для старого квартала"
-		"traders":
-			if wood < 4: return "Нужно 4 дерева."
-			wood -= 4
-			name = "Ремонт караванных повозок"
-		"guard":
-			if iron < 4: return "Нужно 4 железа."
-			iron -= 4
-			defense += 1
-			name = "Крепления для городских ворот"
-		_: return "Неизвестное поручение."
-	return begin_work("quest", 3, {"id": id, "name": name})
+	return Supply.town_quest(self,id)
 
 func siege_action(choice: String) -> String:
-	if not can_act(): return blocked_reason()
-	if phase != 3 or siege_round >= 3: return "Сейчас нет оборонительного боя."
-	if not expeditions.is_empty(): return "Дождитесь возвращения отрядов к городским воротам."
-	if choice not in ["fight", "supply", "evacuate"]: return "Выберите способ помощи городу."
+	var reason := Siege.defense_reason(self,choice)
+	if reason != "": return reason
 	if choice == "supply":
-		if iron < 4 or food < 4: return "Нужны 4 железа и 4 еды."
 		iron -= 4
 		food -= 4
-	if choice == "fight" and alive_party().is_empty(): return "Для боя нужен свой отряд."
 	return begin_work("siege", 4, {"choice": choice})
 
 func resolve_siege(choice: String) -> void:
-	var enemy: int = 18 + siege_round * 6
+	var enemy := Siege.enemy_power(siege_round)
 	match choice:
 		"fight":
 			var strength: int = party_power() + defense * 2
@@ -1273,30 +1274,13 @@ func resolve_siege(choice: String) -> void:
 
 func escape(chosen_route: String) -> String:
 	if not can_act(): return blocked_reason()
-	if phase != 3 or siege_round != 3 or chosen_route not in ["river", "pass"]: return "Сначала завершите три этапа обороны."
-	route = chosen_route
-	var factions: Array = ["Городская стража"] if defense >= 4 else []
-	if "traders" in quest_flags: factions.append("Караванщики")
-	if "residents" in quest_flags: factions.append("Жители старого квартала")
-	for group in groups:
-		if int(group.trust) >= 4 and int(group.members) > 0: factions.append(group.name)
-	var saved: int = 20 + evacuation + residents * 2
-	var carried_gold: int = gold
-	if route == "river":
-		saved += 15
-		carried_gold = int(gold * 0.6)
-	else:
-		saved += 10 if "traders" in quest_flags else 0
-	if mayor_safe: factions.append("Канцелярия мэра")
-	ending = {"saved": saved, "gold": carried_gold, "mayor": mayor_safe, "route": "По реке" if route == "river" else "Караванным путём", "factions": factions, "heroes": alive_party().map(func(index): return heroes[index].name), "reputation": reputation, "weapons": items.size()}
-	gold = carried_gold
-	hours += 6
-	phase = 4
-	record("Город пал. %s: спасено %d жителей. %s Впереди новая дорога." % [ending.route, saved, "Мэр с вами." if mayor_safe else "Мэр остался в захваченном городе."])
-	return "Кампания завершена. Итоги исхода сохранены в летописи."
+	if not Siege.ready(self) or chosen_route not in Siege.ROUTES: return "Сначала завершите три этапа обороны."
+	return Siege.escape(self,chosen_route,Siege.crew(self) if chosen_route == "river" else [])
 
 func export_data() -> Dictionary:
 	var data: Dictionary = {"version":SAVE_VERSION,"production":production,"known_places":known_places,"battle":battle,"applied_results":applied_results,"crossing":crossing}
+	data.supply = supply
+	data.materials = materials
 	data.trip_reports = trip_reports
 	data.unread_reports = unread_reports
 	data.spatial_state = spatial_state
@@ -1401,6 +1385,7 @@ func valid_slice_save(data: Dictionary) -> bool:
 		if int(trip.id) == int(data.battle.get("trip_id",-1)): active_trip = trip
 	if int(data.version) >= 7 and (data.crossing.contract.stage == "away") != crossing_trips.has(Recon.RESCUE): return false
 	if data.battle.is_empty(): return true
+	if Tactical.is_last_ferry(data.battle): return Siege.valid_battle(data)
 	if active_trip.is_empty() or active_trip.event.get("kind") != "battle": return false
 	var encounter := "trip/%d/%d" % [active_trip.id,active_trip.get("encounter_seq",active_trip.step)]
 	if seen.has(encounter) or active_trip.event.get("encounter_id",encounter) != encounter: return false
@@ -1444,9 +1429,12 @@ func _valid_work(data: Dictionary) -> bool:
 	if job.total < 1 or job.remaining < 0 or job.remaining > job.total: return false
 	var details: Dictionary = job.data
 	match job.get("kind"):
+		"repair": return data.version >= 8
 		"craft":
 			if not Tactical.integral(details.get("kind")) or details.kind < 0 or details.kind >= RECIPES.size(): return false
 			if not Tactical.integral(details.get("quality")) or details.quality < 0 or details.quality >= data.level: return false
+			if not details.get("manual",false) is bool: return false
+			if details.get("material","") != "" and not details.get("manual",false): return false
 			return details.get("processing","standard") in Equipment.processing_options(int(details.kind))
 		"sell":
 			if not details.get("name") is String or not Tactical.integral(details.get("price")) or not Tactical.integral(details.get("rep")): return false
@@ -1474,6 +1462,10 @@ func _valid_inventory(data: Dictionary) -> bool:
 	var seen_items: Dictionary = {}
 	for item in stock:
 		if not item is Dictionary or not item.has_all(["id","kind","quality","power","price","owner","trait","trait_bonus","kills"]): return false
+		if version < 8:
+			item.erase("return_at")
+			item.erase("repaired")
+		elif item.has("return_at") or not item.get("repaired",false) is bool: return false
 		if not Tactical.integral(item.id) or item.id <= 0 or item.id >= data.next_id or seen_items.has(int(item.id)): return false
 		if not Tactical.integral(item.kind) or item.kind < 0 or item.kind >= RECIPES.size(): return false
 		seen_items[int(item.id)] = item
@@ -1492,6 +1484,9 @@ func _valid_inventory(data: Dictionary) -> bool:
 			if not item.has_all(["type_id","material_id","visual_variant","owner_id","slot"]): return false
 			if str(item.type_id) != str(RECIPES[int(item.kind)].id): return false
 			if not Equipment.MATERIALS.has(str(item.material_id)) or not Equipment.VARIANTS.has(str(item.visual_variant)): return false
+			if item.material_id in Materials.SPECIAL:
+				if version < 8 or not item.get("processing") is String or not Materials.fits(item.kind,item.processing,item.material_id): return false
+				if not data.get("materials") is Dictionary or not data.materials.get("learned") is Dictionary or not data.materials.learned.has(item.material_id): return false
 			if version >= 7:
 				if item.get("processing") not in Equipment.processing_options(int(item.kind)): return false
 				if item.visual_variant != item.processing: return false
@@ -1563,7 +1558,9 @@ func import_data(data: Dictionary) -> bool:
 			if not (incoming is int or incoming is float): return false
 		elif typeof(current) != typeof(incoming): return false
 	if data.heroes.size() != RECRUITS.size() or data.groups.size() != GROUPS.size() or data.zones.size() != ZONES.size(): return false
-	if int(data.phase) < 0 or int(data.phase) > 4 or int(data.hours) < 0: return false
+	if not Tactical.integral(data.phase) or data.phase < 0 or data.phase > 4: return false
+	if not Tactical.integral(data.hours) or data.hours < 0: return false
+	if not Tactical.integral(data.siege_round) or data.siege_round < 0 or data.siege_round > Siege.LINES.size(): return false
 	for hero in data.heroes:
 		if not hero is Dictionary or not hero.has_all(["name", "role", "power", "cost", "hired", "alive", "item"]): return false
 	if version >= 7:
@@ -1573,7 +1570,22 @@ func import_data(data: Dictionary) -> bool:
 			if hero.get("character_id") != id or not hero.alive is bool or not hero.hired is bool: return false
 			if hero.alive != data.characters[id].alive: return false
 	if not Tactical.integral(data.level) or data.level < 1 or data.level > MAX_QUALITY: return false
+	if version < 8:
+		data.ending.erase("families")
+		data.ending.erase("manual")
+		if version >= 4: data.manual_draft.erase("material")
+		if data.work.get("kind") == "craft" and data.work.get("data") is Dictionary:
+			data.work.data.erase("material")
+			data.work.data.erase("manual")
 	if not _valid_orders(data) or not _valid_work(data) or not _valid_inventory(data): return false
+	if version < 8 and version >= 3:
+		for person in data.characters.values():
+			person.erase("overdue")
+			person.erase("last_repair")
+			if version >= 5:
+				for item in person.get("personal_inventory",[]):
+					item.erase("return_at")
+					item.erase("repaired")
 	for group in data.groups:
 		if not group is Dictionary or not group.has_all(["name", "build", "power", "fee", "rep", "trust", "members"]): return false
 	for zone in data.zones:
@@ -1610,6 +1622,8 @@ func import_data(data: Dictionary) -> bool:
 				if not data.characters.has(id) or roster.count(id) != 1: return false
 			if not valid_crossing_report(data,contract.result,roster): return false
 	if version >= 6 and not valid_slice_save(data): return false
+	if version >= 8 and (not Supply.valid(data) or not Siege.valid_ending(data)): return false
+	if version >= 8 and (not Materials.valid(data,RECIPES) or not Returns.valid(data)): return false
 	var reports = data.get("trip_reports",[])
 	if not reports is Array or not reports.all(func(entry): return entry is String): return false
 	trip_reports = reports.slice(0,100)
@@ -1620,6 +1634,8 @@ func import_data(data: Dictionary) -> bool:
 				trip_reports.append(line)
 	unread_reports = clampi(int(data.get("unread_reports",trip_reports.size())),0,trip_reports.size())
 	production = data.production if version >= 6 else Apprentice.initial()
+	supply = data.supply if version >= 8 else Supply.initial()
+	materials = data.materials if version >= 8 else Materials.initial()
 	battle = data.battle if version >= 6 else {}
 	known_places = data.known_places if version >= 6 else []
 	applied_results = data.applied_results if version >= 6 else []

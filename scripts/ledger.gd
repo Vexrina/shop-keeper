@@ -15,6 +15,7 @@ const MapTheme = preload("res://scripts/map_theme.gd")
 const ExpeditionMap = preload("res://scripts/expedition_map.gd")
 const CrossingPanel = preload("res://scripts/crossing_panel.gd")
 const Contract = State.Contract
+const Siege = State.Siege
 const Recon = State.Recon
 const LocationArt = preload("res://scripts/location_art.gd")
 const CharacterArt = preload("res://scripts/model_preview.gd")
@@ -394,6 +395,11 @@ func shop() -> void:
 
 func city() -> void:
 	heading("Город", "Снабжение мастерской и просьбы знакомых жителей.")
+	var wait := State.Supply.until_open(game.hours)
+	if wait:
+		text(content,State.Supply.closed_text(),19,GOLD)
+		if game.can_act(): button(content,"Ждать открытия · %d ч" % wait,func(): act(game.wait_hours(wait)))
+		return
 	var merchant := card(content, true)
 	text(merchant, "РЫНОК И ПРИПАСЫ", 15, GOLD)
 	text(merchant, "На складе: еда %d · вода %d · лекарства %d" % [game.food, game.water, game.medicine], 19)
@@ -688,22 +694,21 @@ func front_cards(parent: Node) -> void:
 func siege(parent: Node) -> void:
 	if game.phase != 3: return
 	text(parent, "АРБРОД В ОСАДЕ", 16, RED)
-	text(parent, "Три линии обороны. Победы и снабжение выигрывают время; помощь жителям позволяет вывести больше людей.")
 	if not game.expeditions.is_empty():
-		text(parent, "Отряды возвращаются к воротам. Дождитесь их прибытия; время обратного пути показано в экспедициях.", 16, GOLD)
+		text(parent, "Отряды возвращаются к воротам. Оставшееся время видно на карте.", 16, GOLD)
 		return
-	if game.siege_round < 3:
-		var names: Array = ["Внешние ворота", "Площадь у ратуши", "Последняя баррикада"]
-		text(parent, "Рубеж %d/3 · %s" % [game.siege_round + 1, names[game.siege_round]], 24, GOLD)
-		text(parent, "Враг %d · Свой отряд и поддержка %d · Поддержка обороны %d · Уже эвакуировано %d" % [18 + game.siege_round * 6, game.party_power() + game.defense * 2, game.defense, game.evacuation], 16)
+	if game.siege_round < Siege.LINES.size():
+		text(parent, "Рубеж %d/3 · %s" % [game.siege_round + 1, Siege.LINES[game.siege_round]], 24, GOLD)
+		text(parent, "Враг %d · Отряд с поддержкой %d · Вывели %d жителей" % [Siege.enemy_power(game.siege_round), game.party_power() + game.defense * 2, game.evacuation], 16)
 		var choices := flow(parent)
-		button(choices, "Вступить в бой · 4 ч", func(): act(game.siege_action("fight")), not game.can_act() or game.alive_party().is_empty())
-		button(choices, "Снабдить стражу · 4 железа + 4 еды · 4 ч", func(): act(game.siege_action("supply")), not game.can_act() or game.iron < 4 or game.food < 4)
-		button(choices, "Вывести 12 жителей · 4 ч", func(): act(game.siege_action("evacuate")), not game.can_act())
+		var actions := {"fight":"Вступить в бой · 4 ч", "supply":"Снабдить стражу · 4 железа + 4 еды · 4 ч", "evacuate":"Вывести 12 жителей · 4 ч"}
+		for action in actions:
+			var reason := Siege.defense_reason(game,action)
+			button(choices,actions[action],func(): act(game.siege_action(action)),not reason.is_empty(),reason)
 		text(parent, "Поражение в оборонительном бою убивает одного героя вместе с его оружием. На втором рубеже успешный бой или эвакуация спасают мэра.", 15, RED)
 	else:
 		text(parent, "ВЫБЕРИТЕ ПУТЬ ИСХОДА", 23, GOLD)
-		text(parent, "Река: +15 спасённых, можно увезти 60% золота. Караванный путь: всё золото; помощь торговцам добавит 10 спасённых. Оба пути занимают 6 ч.")
+		text(parent, "Перевозчица вывезет %d жителей и 60%% золота. Караван заберёт всё золото. Оба пути занимают 6 ч." % (Siege.crew(game).size()*Siege.FAMILY_SIZE))
 		var routes := flow(parent)
 		button(routes, "Уйти по реке · завершить кампанию", func(): act(game.escape("river")), not game.can_act())
 		button(routes, "Уйти с караваном · завершить кампанию", func(): act(game.escape("pass")), not game.can_act())
@@ -712,6 +717,7 @@ func ending_card(parent: Node) -> void:
 	if game.phase != 4 or game.ending.is_empty(): return
 	text(parent, "АРБРОД ПАЛ. ИСТОРИЯ ПРОДОЛЖАЕТСЯ.", 22, GOLD)
 	text(parent, "%s · Спасено %d жителей · Вывезено %d золота" % [game.ending.route, game.ending.saved, game.ending.gold], 20)
+	for id in game.ending.get("families",[]): text(parent,Siege.Ferry.NAMES[id] + " на том берегу",17,GREEN)
 	text(parent, "Мэр ушёл вместе с вами." if game.ending.mayor else "Мэр остался в захваченном городе.", 17, GREEN if game.ending.mayor else RED)
 	text(parent, "Спутники: %s" % (", ".join(game.ending.heroes) if not game.ending.heroes.is_empty() else "никто не выжил"))
 	text(parent, "С вами уходят: %s" % (", ".join(game.ending.factions) if not game.ending.factions.is_empty() else "разрозненные беженцы"))

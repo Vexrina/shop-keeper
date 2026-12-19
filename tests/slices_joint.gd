@@ -1,6 +1,7 @@
 extends "res://tests/courtyard_smoke.gd"
 
 const Apprentice = preload("res://scripts/apprentice_rules.gd")
+const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 const Tactical = preload("res://scripts/tactical_rules.gd")
 const Board = preload("res://scripts/tactical_board.gd")
 const JOINT_SAVE := "user://slices_joint_test.json"
@@ -17,11 +18,7 @@ func round_trip(state):
 
 func supply(state, kind: int) -> bool:
 	for resource in ["wood", "iron"]:
-		for attempt in 8:
-			if int(state.get(resource)) >= int(State.RECIPES[kind][resource]): break
-			var before := int(state.get(resource))
-			state.buy(resource)
-			if before == int(state.get(resource)): return false
+		if not MarketVisit.stock(state,resource,State.RECIPES[kind][resource]): return false
 	return true
 
 func commission(state) -> bool:

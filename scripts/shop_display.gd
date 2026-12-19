@@ -2,6 +2,7 @@ extends Control
 
 const State = preload("res://scripts/campaign_state.gd")
 const StockStage = preload("res://scripts/stock_stage.gd")
+const RepairView = preload("res://scripts/repair_view.gd")
 const Palette = preload("res://scripts/map_theme.gd")
 const GOLD := Palette.GOLD
 const IVORY := Palette.IVORY
@@ -44,7 +45,11 @@ func present(host) -> void:
 	_navigation(inventory)
 	_materials()
 	_place(canvas,content,Rect2(0,77,1280,567))
-	if inventory:
+	if ui.modal == "repairs":
+		var repairs := RepairView.new()
+		content.add_child(repairs)
+		repairs.present(self)
+	elif inventory:
 		var selected := _index(items,ui.selected_item)
 		if selected >= 0: page = selected / StockStage.PAGE
 		_stock(selected,ui.modal == "inspect" and selected < 0)
@@ -114,16 +119,24 @@ func _button(parent: Control, rect: Rect2, title: String, action: Callable, mode
 	return button
 
 func _navigation(inventory: bool) -> void:
-	_shade(canvas,Rect2(0,0,1280,76))
-	_button(canvas,Rect2(28,9,231,55),"Доска заказов",func(): ui.trigger("orders"),"plain" if inventory else "tab")
-	_button(canvas,Rect2(265,9,210,55),"Склад изделий",func(): ui.trigger("inventory"),"tab" if inventory else "plain")
+	var bar := _shade(canvas,Rect2(0,0,1280,76))
+	bar.name = "Navigation"
+	var repairs: bool = ui.modal == "repairs"
+	_button(bar,Rect2(16,9,181,55),"Доска заказов",func(): ui.trigger("orders"),"plain" if inventory or repairs else "tab")
+	_button(bar,Rect2(200,9,186,55),"Склад изделий",func(): ui.trigger("inventory"),"tab" if inventory else "plain")
+	var count := State.Returns.pending(game).size()
+	if count or repairs:
+		_button(bar,Rect2(393,9,150,55),"Ремонт · %d" % count,func(): ui.trigger("repairs"),"tab" if repairs else "gold")
 	var crossing := State.Contract.orders_text(game)
-	if not crossing.is_empty():
-		var ferry := _button(canvas,Rect2(527,14,285,46),"Люди у переправы  →",func(): ui.trigger("crossing"))
+	if game.phase == 3:
+		var title := "Последний рейс" if State.Siege.ready(game) else "Оборона города"
+		_button(bar,Rect2(570,14,272,46),title+"  →",ui.open_ledger.bind(0),"gold")
+	elif not crossing.is_empty() and game.phase < 3:
+		var ferry := _button(bar,Rect2(570,14,272,46),"Люди у переправы  →",func(): ui.trigger("crossing"))
 		ferry.add_theme_color_override("font_color",GOLD)
 		ferry.tooltip_text = crossing
-	_button(canvas,Rect2(875,14,198,46),"Мастерство · K",func(): ui.trigger("upgrade"),"plain")
-	_button(canvas,Rect2(1096,14,160,46),"Закрыть ×",ui.close_modal)
+	_button(bar,Rect2(865,14,198,46),"Мастерство · K",func(): ui.trigger("upgrade"),"plain")
+	_button(bar,Rect2(1096,14,160,46),"Закрыть ×",ui.close_modal)
 
 func _icon(parent: Control, rect: Rect2, key: String) -> void:
 	var art := TextureRect.new()
@@ -135,14 +148,27 @@ func _icon(parent: Control, rect: Rect2, key: String) -> void:
 
 func _materials() -> void:
 	var bar := _shade(canvas,Rect2(0,644,1280,76))
+	bar.name = "Materials"
 	var x := 31
 	for key in GOODS:
 		_icon(bar,Rect2(x,12,56,52),key)
 		_label(bar,Rect2(x + 62,9,92,24),GOODS[key],15,MINT)
 		_label(bar,Rect2(x + 62,29,92,36),str(game.get(key)),22)
+		if key in State.GOODS and game.phase < 4:
+			var stall := _button(bar,Rect2(x-5,4,144,68),"",ui.visit_stall.bind(key),"plain")
+			stall.name = "Market_"+key
+			stall.tooltip_text = State.Supply.closed_text() if State.Supply.until_open(game.hours) else "На рынок · " + GOODS[key]
 		x += 148
 	_label(bar,Rect2(926,15,146,46),"%d золота" % game.gold,20,GOLD,true)
 	_label(bar,Rect2(1080,15,179,46),game.clock_text(),17,IVORY,true)
+
+func _materials_refresh() -> void:
+	for key in ["Materials","Navigation"]:
+		var bar := canvas.get_node(key)
+		canvas.remove_child(bar)
+		bar.queue_free()
+	_navigation(false)
+	_materials()
 
 func _clear(parent: Node) -> void:
 	for child in parent.get_children():
@@ -330,15 +356,18 @@ func _recipe(kind: int) -> Dictionary:
 	var draft: Dictionary = game.manual_draft
 	var quality := clampi(int(draft.get("quality",0)),0,game.level - 1)
 	var processing := State.Equipment.normalize_processing(kind,draft.get("processing","standard"))
-	var stats := State.Equipment.craft_stats(State.RECIPES[kind],quality,processing)
-	stats.reason = game.craft_reason(kind,quality,processing)
+	var material: String = draft.get("material","") if draft.get("kind") == kind else ""
+	var stats: Dictionary = game.craft_plan(kind,quality,processing,material)
+	stats.reason = game.craft_reason(kind,quality,processing,material)
 	stats.sample = {"kind":kind,"quality":quality,"processing":processing}
+	if material != "": stats.sample.material_id = material
 	return stats
 
 func _cost(panel: Control, plan: Dictionary, ready: bool) -> void:
 	var cost: Vector2i = plan.cost
 	var y := 292 if ready else 184
 	var heading := "Материалы для Q%d" % (plan.sample.quality+1)
+	if plan.sample.has("material_id"): heading = "%s · %d зол." % [game.item_material(plan.sample),plan.gold]
 	if plan.sample.processing != "standard": heading += " · " + State.Equipment.VARIANTS[plan.sample.processing]
 	_label(panel,Rect2(26,y - 48,426,43),heading,18,IVORY)
 	var x := 26

@@ -254,9 +254,20 @@ func _tray_part(item: Dictionary, bench, part: int) -> void:
 	loose[part] = container
 	if count > 0: rendered_parts += 1
 
+func _samples(bench) -> void:
+	var choices: Array = bench.samples()
+	for i in choices.size():
+		var key: String = choices[i]
+		var center: Vector2 = bench.sample_rect(i).get_center() - Vector2(76,0)
+		var bar := BoxMesh.new()
+		bar.size = Vector3(0.33,0.135,0.11)
+		var color: Color = Models.STOCK_COLORS.get(key,Color("9b643a"))
+		var sample := _shape(pieces,bar,center,1.0,_surface(color,key == "fine_steel"))
+		sample.rotation_degrees = Vector3(22,-23,14)
+
 func sync(bench) -> void:
 	if not world: return
-	var next_signature := str([bench.kind,bench.quality,bench.processing,bench.stage,bench.placed,bench.hits,bench.patches.size()])
+	var next_signature := str([bench.kind,bench.quality,bench.processing,bench.stock_material,bench.samples(),bench.stage,bench.placed,bench.hits,bench.patches.size()])
 	if next_signature != signature:
 		signature = next_signature
 		if pieces:
@@ -268,10 +279,12 @@ func sync(bench) -> void:
 		loose.clear()
 		hammer = null
 		var item := {"kind":bench.kind,"quality":bench.quality,"processing":bench.processing}
+		if bench.stock_material != "": item.material_id = bench.stock_material
 		if bench.kind == 2: _rune_table(bench)
 		_workpiece(item,bench)
 		if bench.stage == "forge" and bench.kind != 2: _hammer()
 		if bench.stage == "assembly":
+			_samples(bench)
 			for i in Strokes.PARTS[bench.kind]:
 				if not bench.placed[i]: _tray_part(item,bench,i)
 		render_target_update_mode = SubViewport.UPDATE_ONCE

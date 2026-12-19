@@ -1,6 +1,7 @@
 ﻿extends RefCounted
 
 const CrossingBattle = preload("res://scripts/crossing_battle.gd")
+const LastFerry = CrossingBattle.LastFerry
 const Region = preload("res://scripts/region_slice.gd")
 const Equipment = preload("res://scripts/equipment_catalog.gd")
 const RAIDERS := [{"id":"foe_8","cell":8,"name":"Налётчик"},{"id":"foe_53","cell":53,"name":"Налётчик"}]
@@ -23,11 +24,17 @@ const GROUND := {
 }
 static var _neighbors := {}
 
+static func is_last_ferry(b: Dictionary) -> bool:
+	return LastFerry.matches(b)
+
 static func is_crossing(b: Dictionary) -> bool:
-	return b.get("layout") == CrossingBattle.LAYOUT
+	return b.get("layout") == CrossingBattle.LAYOUT or is_last_ferry(b)
 
 static func rows(b: Dictionary) -> Array:
-	if is_crossing(b): return CrossingBattle.ROWS
+	match b.get("layout"):
+		CrossingBattle.LAYOUT: return CrossingBattle.ROWS
+		LastFerry.PIER: return LastFerry.PIER_ROWS
+		LastFerry.LANDING: return LastFerry.LANDING_ROWS
 	return BANK if b.get("layout","") == PASS else LEGACY
 
 static func width(b: Dictionary) -> int:
@@ -63,9 +70,14 @@ static func hit_preview(b: Dictionary, unit: Dictionary, target: Dictionary) -> 
 static func damage(b: Dictionary, unit: Dictionary, target: Dictionary) -> int:
 	return hit_preview(b,unit,target).damage
 
+static func start_last_ferry(members: Array, repaired: bool, son: bool, first_shield: Dictionary = {}) -> Dictionary:
+	return start({"encounter_id":LastFerry.ENCOUNTER, "purpose":LastFerry.ENCOUNTER,
+		"members":members, "control":"player", "enemy":12, "repaired":repaired,
+		"son":son, "first_shield":first_shield})
+
 static func start(snapshot: Dictionary) -> Dictionary:
 	if snapshot.get("control") != "player" or snapshot.get("members", []).is_empty(): return {}
-	var rescue: bool = snapshot.get("purpose") == CrossingBattle.PURPOSE
+	var rescue: bool = snapshot.get("purpose") in [CrossingBattle.PURPOSE,LastFerry.ENCOUNTER]
 	var units := []
 	for person in snapshot.members:
 		var unit: Dictionary = person.duplicate(true)
@@ -86,7 +98,9 @@ static func start(snapshot: Dictionary) -> Dictionary:
 	var b := {"layout":PASS,"encounter_id":snapshot.encounter_id,"units":units,"active":0,"ap":3 if units[0].class_id == "scout" else 2,"round":1,"outcome":"","control":"player"}
 	if rescue and not CrossingBattle.prepare(b,snapshot): return {}
 	var foe_health := clampi(ceili(float(snapshot.get("enemy",9))/3.0),3,9)
-	for spawn in (CrossingBattle.PATROL if is_crossing(b) else RAIDERS):
+	var enemies := CrossingBattle.PATROL if rescue else RAIDERS
+	if is_last_ferry(b): enemies = LastFerry.PATROL
+	for spawn in enemies:
 		var foe: Dictionary = spawn.duplicate()
 		foe.merge({"class_id":"guard","hp":foe_health,"equipment_items":[],"enemy":true,"damage":2,"armor":0,"reach":1})
 		units.append(foe)
@@ -187,8 +201,9 @@ static func legal(b: Dictionary, action: String, cell: int = -1) -> bool:
 				and not target.is_empty() and not target.enemy and distance(b,unit.cell,cell) == 1 and guard_for(b,target).is_empty()
 		if action in ["take_tools","depart"]:
 			if distance(b,unit.cell,cell) > 1 or (not target.is_empty() and target.id != unit.id): return false
-			if action == "depart": return cell == CrossingBattle.ROPE
-			return cell == CrossingBattle.TOOLS and b.tools_carrier == ""
+			if action == "depart":
+				return cell == CrossingBattle.ROPE and (not is_last_ferry(b) or not CrossingBattle.aboard(b).is_empty())
+			return not is_last_ferry(b) and cell == CrossingBattle.TOOLS and b.tools_carrier == ""
 	if action != "attack" or target.is_empty() or not target.enemy: return false
 	if distance(b,unit.cell,cell) == 1: return true
 	if int(unit.reach) < 2 or distance(b,unit.cell,cell) != 2: return false
@@ -247,7 +262,7 @@ static func actions(b: Dictionary) -> Array:
 	options.append(preview(b,"retreat"))
 	return options
 
-static func strike(b: Dictionary, unit: Dictionary, target: Dictionary) -> Dictionary:
+static func strike(b: Dictionary, unit: Dictionary, target: Dictionary, strikes: Array = []) -> Dictionary:
 	var hit := hit_preview(b,unit,target)
 	var receiver := target
 	if hit.guard_id != "":
@@ -255,6 +270,7 @@ static func strike(b: Dictionary, unit: Dictionary, target: Dictionary) -> Dicti
 		receiver.erase("covering")
 		b.shield_events.append({"kind":"cover","round":b.round,"id":receiver.id,"target_id":target.id,"damage":hit.damage})
 	receiver.hp = maxi(0, int(receiver.hp) - int(hit.damage))
+	strikes.append({"attacker":unit.id,"from":unit.cell,"to":target.cell,"receiver":receiver.id,"blocked":hit.guard_id != ""})
 	clear_broken_cover(b)
 	return hit
 
@@ -272,20 +288,20 @@ static func clear_broken_cover(b: Dictionary) -> void:
 			adjacent_ids.append(occupant(b,cell).get("id"))
 		if int(guard.hp) <= 0 or guard.covering not in adjacent_ids: guard.erase("covering")
 
-static func patrol_step(b: Dictionary, foe: Dictionary) -> Dictionary:
+static func patrol_step(b: Dictionary, foe: Dictionary, strikes: Array = []) -> Dictionary:
 	var order := CrossingBattle.enemy_order(b,foe,adjacent(b,foe.cell),route)
 	match order.action:
 		"wait": foe.erase("recovering")
-		"attack": order.merge(strike(b,foe,occupant(b,order.cell)),true)
+		"attack": order.merge(strike(b,foe,occupant(b,order.cell),strikes),true)
 		"move": enter(b,foe,order.cell)
 	return order
 
-static func finish_round(b: Dictionary) -> Dictionary:
+static func finish_round(b: Dictionary, strikes: Array = []) -> Dictionary:
 	var orders := []
 	for foe in b.units:
 		if not foe.enemy or int(foe.hp) <= 0: continue
-		if is_crossing(b): orders.append(patrol_step(b,foe))
-		else: enemy_step(b,foe)
+		if is_crossing(b): orders.append(patrol_step(b,foe,strikes))
+		else: enemy_step(b,foe,strikes)
 		if not side_alive(b,false):
 			b.outcome = "defeat"
 			break
@@ -295,6 +311,8 @@ static func finish_round(b: Dictionary) -> Dictionary:
 	var plans := {}
 	if is_crossing(b):
 		plans = CrossingBattle.advance_travellers(b,route,enter)
+		if is_last_ferry(b) and not b.travellers.values().any(func(person): return person.hp > 0):
+			b.outcome = "defeat"
 	return {"enemies":orders, "travellers":plans}
 
 static func forecast(b: Dictionary) -> Dictionary:
@@ -307,7 +325,7 @@ static func forecast(b: Dictionary) -> Dictionary:
 		projected.units[i].erase("covering")
 	return finish_round(projected)
 
-static func enemy_step(b: Dictionary, enemy: Dictionary) -> void:
+static func enemy_step(b: Dictionary, enemy: Dictionary, strikes: Array = []) -> void:
 	# Breadth-first search chooses the first reachable opponent and a shortest legal step.
 	if enemy.erase("recovering"):
 		return
@@ -320,7 +338,7 @@ static func enemy_step(b: Dictionary, enemy: Dictionary) -> void:
 			var target := occupant(b,dest)
 			if not target.is_empty():
 				if target.enemy: continue
-				if cell == int(enemy.cell): strike(b,enemy,target)
+				if cell == int(enemy.cell): strike(b,enemy,target,strikes)
 				else: enter(b,enemy,first_step[cell])
 				return
 			first_step[dest] = dest if cell == int(enemy.cell) else first_step[cell]
@@ -332,7 +350,7 @@ static func enter(b: Dictionary, unit: Dictionary, dest: int) -> void:
 	if terrain(b,dest) == "f": unit.hp = maxi(0,int(unit.hp)-2)
 	clear_broken_cover(b)
 
-static func act(b: Dictionary, action: String, cell: int = -1) -> bool:
+static func act(b: Dictionary, action: String, cell: int = -1, strikes: Array = []) -> bool:
 	var command := preview(b,action,cell)
 	if command.is_empty(): return false
 	var unit: Dictionary = b.units[int(b.active)]
@@ -353,7 +371,7 @@ static func act(b: Dictionary, action: String, cell: int = -1) -> bool:
 			for dest in command.path:
 				enter(b,unit,dest)
 				if int(unit.hp) <= 0: break
-		"attack": strike(b,unit,occupant(b,cell))
+		"attack": strike(b,unit,occupant(b,cell),strikes)
 	if not side_alive(b,false): b.outcome = "defeat"
 	if not is_crossing(b) and not side_alive(b,true): b.outcome = "victory"
 	if b.outcome != "": return true
@@ -361,7 +379,7 @@ static func act(b: Dictionary, action: String, cell: int = -1) -> bool:
 	while true:
 		b.active = int(b.active) + 1
 		if b.units[b.active].enemy:
-			finish_round(b)
+			finish_round(b,strikes)
 			if b.outcome != "": return true
 			b.active = 0
 			b.round = int(b.round)+1
@@ -421,14 +439,22 @@ static func valid_state(value: Variant, encounter_id: String, roster: Array) -> 
 	return int(value.units[int(value.active)].hp) > 0 and side_alive(value,true)
 
 
+static func valid_last_ferry(b: Dictionary, members: Array, repaired: bool, son: bool, first_shield: Dictionary = {}) -> bool:
+	if not is_last_ferry(b): return false
+	return matches_replay(b,start_last_ferry(members,repaired,son,first_shield))
+
 static func valid_rescue(b: Dictionary, trip: Dictionary, encounter: String, members: Array) -> bool:
-	if not is_crossing(b) or b.get("outcome") != "" or not b.get("commands") is Array: return false
+	if b.get("layout") != CrossingBattle.LAYOUT: return false
 	if encounter != "trip/%d/1" % trip.id or int(trip.step) != 1: return false
 	if not trip.has_all(["entry","intel"]) or members.size() != trip.roster_ids.size(): return false
 	var replay := start({"encounter_id":encounter, "control":"player", "members":members,
 		"enemy":trip.event.get("enemy",9), "purpose":trip.purpose, "entry":trip.entry, "intel":trip.intel})
 	if replay.is_empty(): return false
 	replay.trip_id = trip.id
+	return matches_replay(b,replay)
+
+static func matches_replay(b: Dictionary, replay: Dictionary) -> bool:
+	if replay.is_empty() or b.get("outcome") != "" or not b.get("commands") is Array: return false
 	# Replay also checks that positions, boarding, gear effects and AP were reachable together.
 	for cmd in b.commands:
 		if not cmd is Array or cmd.size() != 2 or not cmd[0] is String or not integral(cmd[1]): return false

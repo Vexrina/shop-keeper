@@ -2,6 +2,7 @@ extends RefCounted
 ## Shared contract validation. Empty reason means departure is allowed.
 
 const Recon = preload("res://scripts/crossing_recon.gd")
+const Supply = preload("res://scripts/supply_rules.gd")
 
 static func fee(game, group_index: int) -> int:
 	return int(game.groups[group_index].fee) if group_index >= 0 and group_index < game.groups.size() else 0
@@ -72,6 +73,7 @@ static func reason(game, zone_index: int, group_index: int, rations: int, drinks
 		elif not game.own_expedition().is_empty(): return "Свой отряд уже в походе."
 	else:
 		var group: Dictionary = game.groups[group_index]
+		if Supply.busy(game,group_index): return "Эта группа сопровождает обоз."
 		if int(group.members) <= 0: return "В группе не осталось бойцов."
 		if game.reputation < int(group.rep): return "Для группы нужна известность %d (сейчас %d)." % [group.rep, game.reputation]
 		for active in game.expeditions:

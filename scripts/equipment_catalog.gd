@@ -7,7 +7,10 @@ const TYPES = {
 	"staff": {"slot":"weapon", "material_id":"wood"},
 	"shield": {"slot":"offhand", "material_id":"wood"},
 }
-const MATERIALS = {"iron":"Железо", "wood":"Дерево", "steel":"Усиленный железный сплав", "banded_wood":"Дерево с железными оковками"}
+const MATERIALS = {
+	"iron":"Железо", "wood":"Дуб", "steel":"Усиленный железный сплав", "banded_wood":"Дерево с железными оковками",
+	"fine_steel":"Сталь", "ash":"Ясень", "linden":"Липа"
+}
 const VARIANTS = {"standard":"Обычный", "reinforced":"Усиленный", "light":"Лёгкий"}
 const BASE_PROCESSING = ["standard", "reinforced"]
 const SHIELD_PROCESSING = ["standard", "reinforced", "light"]

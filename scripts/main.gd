@@ -8,10 +8,13 @@ const Bench = preload("res://scripts/craft_bench.gd")
 const Board = preload("res://scripts/tactical_board.gd")
 const Mastery = preload("res://scripts/mastery_view.gd")
 const Display = preload("res://scripts/shop_display.gd")
+const SupplyView = preload("res://scripts/supply_view.gd")
+const STALLS := {"ironworks":"iron","timberyard":"wood","bakery":"food"}
 const ShopWorld = preload("res://scripts/walking_world.gd")
 const CrossingPanel = preload("res://scripts/crossing_panel.gd")
 const Dialogue = preload("res://scripts/counter_dialogue.gd")
 const CrossingVisit = preload("res://scripts/crossing_visit.gd")
+const SiegeVisit = preload("res://scripts/siege_visit.gd")
 const Contract = State.Contract
 const Recon = State.Recon
 const INK = Color("382b20")
@@ -29,6 +32,7 @@ var hover: int = -1
 var pointer := Vector2.ZERO
 var drag_item: int = -1
 var selected_item: int = -1
+var supply_selection := "iron"
 var focused_hero := -1
 var practice: Dictionary = {}
 var save_enabled: bool = true
@@ -45,7 +49,7 @@ var aim: Dictionary = {}
 func _ready() -> void:
 	if save_enabled: game.load_game()
 	if game.has_event() or not game.work.is_empty(): modal = "ledger"; section = 5
-	elif game.phase == 4: modal = "ledger"; section = 0
+	elif game.phase >= 3: modal = "ledger"; section = 0
 	world_view = ShopWorld.new()
 	world_view.customer_arrived.connect(func():
 		if modal == "customer": refresh(),CONNECT_DEFERRED)
@@ -116,6 +120,10 @@ func open_ledger(index: int) -> void:
 	play_sound("page")
 	refresh()
 
+func visit_stall(resource: String) -> void:
+	supply_selection = resource
+	open_ledger(3)
+
 func navigate(index: int) -> void:
 	# Compatibility with the scene tests and physical book links.
 	match index:
@@ -166,7 +174,8 @@ func trigger(id: String) -> void:
 			modal = id
 			play_sound("page")
 			refresh()
-		"inventory","orders","customer","upgrade","apprentice","ironworks","timberyard","bakery","crossing":
+		"inventory","orders","repairs","customer","upgrade","apprentice","ironworks","timberyard","bakery","crossing":
+			if STALLS.has(id): supply_selection = STALLS[id]
 			modal = id
 			play_sound("page")
 			refresh()
@@ -203,7 +212,7 @@ func refresh() -> void:
 		if scene == "bench" and bench.stage == "finished" and game.can_act(): bench.reset_recipe(bench.kind)
 	world_view.show_location(scene,game)
 	if scene == "bench": world_view.focus_bench(bench.kind)
-	var opaque: bool = not game.battle.is_empty() or modal == "practice" or uses_fullscreen_map()
+	var opaque: bool = not game.battle.is_empty() or modal == "practice" or uses_fullscreen_map() or at_market()
 	world_view.render_target_update_mode = SubViewport.UPDATE_DISABLED if opaque else SubViewport.UPDATE_ALWAYS
 	management_toolbar()
 	if not game.battle.is_empty():
@@ -233,7 +242,7 @@ func save_battle() -> void:
 	if save_enabled and game.battle.get("outcome","") == "": game.save_game()
 
 func finish_craft(kind: int, quality: int) -> void:
-	var reason: String = game.craft_reason(kind,quality,bench.processing)
+	var reason: String = game.craft_reason(kind,quality,bench.processing,bench.stock_material)
 	if reason != "":
 		message = reason + " Работа остаётся на верстаке."
 		bench.stage = "ready"
@@ -245,7 +254,7 @@ func finish_craft(kind: int, quality: int) -> void:
 		return
 	play_sound("done")
 	game.manual_draft = {}
-	act(game.craft(kind,quality,bench.processing))
+	act(game.craft(kind,quality,bench.processing,bench.stock_material))
 
 func start_practice() -> void:
 	if not game.battle.is_empty(): return
@@ -348,8 +357,21 @@ func button(parent: Node, caption: String, callback: Callable, disabled: bool = 
 func uses_fullscreen_map() -> bool:
 	return modal == "crossing_map" or (modal == "ledger" and section in [4,5])
 
+func at_market() -> bool:
+	return STALLS.has(modal) or (modal == "ledger" and section == 3)
+
 func show_modal() -> void:
-	if modal in ["inventory","overview","inspect","orders"]:
+	if modal == "ledger" and section == 0 and (game.phase == 3 or game.ending.has("families")):
+		var siege := SiegeVisit.new()
+		add_child(siege)
+		siege.present(self)
+		return
+	if at_market():
+		var market := SupplyView.new()
+		add_child(market)
+		market.present(self)
+		return
+	if modal in ["inventory","overview","inspect","orders","repairs"]:
 		var display := Display.new()
 		add_child(display)
 		display.present(self)
@@ -395,7 +417,7 @@ func show_modal() -> void:
 	panel.add_child(box)
 	var header := HBoxContainer.new()
 	box.add_child(header)
-	var titles: Dictionary = {"bakery":"Пекарня", "ironworks":"Дом железоторговца", "timberyard":"Дом лесоторговца", "ledger":["Письма и поручения","","","Городские дела","Люди и снаряжение","Карта походов и донесения","Летопись"][section]}
+	var titles: Dictionary = {"ledger":["Письма и поручения","","","Городские дела","Люди и снаряжение","Карта походов и донесения","Летопись"][section]}
 	titles["crossing_map"] = "Люди у переправы  ·  " + game.clock_text()
 	if modal == "ledger" and section == 5: titles["ledger"] = "Приграничье    ·    " + game.clock_text()
 	label(header,titles.get(modal,"Записи"),24,MapTheme.GOLD if map_page else INK)
@@ -443,12 +465,6 @@ func show_modal() -> void:
 				act("Открыта новая мастерская во дворе."))
 			body.add_child(book)
 			if section == 0: button(body,"Открыть летопись",func(): open_ledger(6))
-		"ironworks","timberyard","bakery":
-			var resource: String = {"ironworks":"iron","timberyard":"wood","bakery":"food"}[modal]
-			var goods: Dictionary = State.GOODS[resource]
-			var price: int = game.goods_price(resource)
-			label(body,"В кошельке: %d золота · На складе: %d %s" % [game.gold,game.get(resource),goods.name])
-			button(body,"Купить %d %s · %d золота · 1 ч" % [goods.amount,goods.name,price],func(): act(game.buy(resource)),not game.can_act() or game.gold < price)
 		"crossing_map":
 			var plan := CrossingPanel.new()
 			plan.game = game
@@ -496,6 +512,8 @@ func deliver_shield(id: int, first: bool) -> void:
 	act(result)
 
 func crossing_contract(dialogue: Dialogue) -> void:
+	if game.phase == 3:
+		dialogue.choice("Последний рейс" if State.Siege.ready(game) else "К обороне",open_ledger.bind(0))
 	var contract: Dictionary = game.crossing.contract
 	var stage: String = contract.stage
 	var son: bool = stage == "returned" and State.Crossing.outcome(contract.result.rescued) == "full"
@@ -515,7 +533,7 @@ func crossing_contract(dialogue: Dialogue) -> void:
 		if not game.crossing.intel.landing:
 			dialogue.choice("Проводник к настилу  ·  −%d золота" % Recon.GUIDE_FEE,
 				func(): act(Recon.hire_guide(game)),Recon.guide_reason(game))
-	if stage == "ready":
+	if stage == "ready" and game.phase < 3:
 		dialogue.choice("Разведка и спасение",trigger.bind("crossing_map"))
 	if stage in ["away","returned"] or (stage == "ready" and not game.expeditions.is_empty()):
 		dialogue.choice("Карта и донесения",open_ledger.bind(5))
@@ -539,10 +557,14 @@ func customer_panel(dialogue: Dialogue) -> void:
 		dialogue.say("","Сейчас у прилавка никого нет.")
 	else:
 		var item: String = State.RECIPES[int(customer.kind)].name.to_lower()
-		dialogue.say(customer.name,"У тебя найдётся %s? Могу дать до %d золота." % [item,customer.budget])
+		var request := "У тебя найдётся %s? Могу дать до %d золота." % [item,customer.budget]
+		if customer.has("overdue"): request = "В прошлый раз пришлось долго ждать. А %s уже есть?" % item
+		elif customer.has("last_repair"): request = "Твоя починка держится. Теперь нужен %s." % item
+		dialogue.say(customer.name,request)
 		dialogue.speaker.mouse_filter = Control.MOUSE_FILTER_STOP
 		dialogue.speaker.tooltip_text = "%s · Отношения %d\n%s" % [", ".join(customer.occupations),customer.relationship,customer.preference]
 		dialogue.choice("Показать изделия",trigger.bind("inventory"))
+	if not State.Returns.pending(game).is_empty(): dialogue.choice("Принять в ремонт",trigger.bind("repairs"))
 	if not Contract.orders_text(game).is_empty():
 		dialogue.choice("Люди у переправы  ·  Перевозчица",trigger.bind("crossing"))
 	dialogue.choice("К обычным заказам",trigger.bind("orders"))
@@ -569,14 +591,14 @@ func _input(event: InputEvent) -> void:
 		start_practice()
 		get_viewport().set_input_as_handled()
 		return
-	if code == KEY_K and modal in ["","upgrade","apprentice","overview","orders","inventory","inspect"]:
+	if code == KEY_K and modal in ["","upgrade","apprentice","overview","orders","inventory","inspect","repairs"]:
 		if modal == "upgrade": close_modal()
 		else:
 			input_paused = false
 			trigger("upgrade")
 		get_viewport().set_input_as_handled()
 		return
-	if (event.physical_keycode == KEY_P or event.keycode == KEY_P) and (not game.expeditions.is_empty() or not game.trip_reports.is_empty()) and modal == "":
+	if code == KEY_P and modal == "" and (not game.expeditions.is_empty() or not game.trip_reports.is_empty() or State.Supply.has_caravan(game)):
 		open_ledger(5)
 		get_viewport().set_input_as_handled()
 		return

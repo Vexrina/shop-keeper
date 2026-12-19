@@ -22,7 +22,7 @@ var faces := []
 var counting := {}
 var elapsed := 0.0
 
-func present(world, game) -> void:
+func present(world, game, siege := false) -> void:
 	_clear_visit()
 	previous_camera = world.get_camera_3d()
 	for actor in world.room.get_children():
@@ -36,8 +36,9 @@ func present(world, game) -> void:
 	stage.rotation.y = PI
 	var contract: Dictionary = game.crossing.contract
 	var rescued: Array = contract.result.get("rescued",[]) if contract.stage == "returned" else []
-	var together := "son" in rescued
-	var full := Crossing.outcome(rescued) == "full"
+	var final: bool = siege and game.phase == 4
+	var together := "son" in rescued and not final
+	var full: bool = game.ending.get("families",[]).size() == 3 if final else Crossing.outcome(rescued) == "full"
 	_frame(world,together)
 	var mother := _person(false,full,together)
 	if together:
@@ -47,7 +48,9 @@ func present(world, game) -> void:
 		_arm(son,1,Vector3(0.14,1.12,0.48))
 		_arm(mother,-1,Vector3(-0.13,1.12,0.48))
 		_arm(mother,1,Vector3(0.25,1.23,0.19))
-	elif contract.stage in ["offer","waiting"]:
+	elif final and not game.ending.get("families",[]).is_empty():
+		_count_coins(mother,false,game.ending.families.size())
+	elif not siege and contract.stage in ["offer","waiting"]:
 		_count_coins(mother,contract.stage == "offer")
 	else:
 		_arm(mother,-1,Vector3(-0.055,1.12,0.51))
@@ -255,18 +258,20 @@ func _coin(parent: Node3D, at: Vector3) -> Node3D:
 	_bar(coin,Vector3.UP*0.009,Vector3.UP*0.011,0.011,BRASS,0.8)
 	return coin
 
-func _payment(amount: int, depth: float) -> Node3D:
+func _payment(amount: int, depth: float, families := 0) -> Node3D:
 	var payment := _group(stage,"Payment",Vector3(0,COUNTER_TOP,depth))
 	payment.set_meta("gold",amount)
 	var stacks := 7 if amount == Contract.FIRST_PRICE else 2
+	if families > 0: stacks = families
 	for i in stacks:
 		var x := (i-(stacks-1)*0.5)*0.102
-		var pile := _group(payment,"Stack",Vector3(x,0,0.04*(i%2)))
+		var pile := _group(payment,"Stack%d" % i,Vector3(x,0,0.04*(i%2)))
 		for j in 5: _coin(pile,Vector3(0.003*sin(j*4),j*0.011,0.0))
 	return payment
 
-func _count_coins(mother: Node3D, first: bool) -> void:
-	var payment := _payment(Contract.FIRST_PRICE if first else Contract.DEPOSIT,0.70)
+func _count_coins(mother: Node3D, first: bool, families := 0) -> void:
+	var amount := Contract.FIRST_PRICE if first else Contract.DEPOSIT
+	var payment := _payment(0 if families else amount,0.70,families)
 	var stack := payment.get_child(-1) as Node3D
 	var coin := stack.get_child(-1) as Node3D
 	coin.reparent(payment)

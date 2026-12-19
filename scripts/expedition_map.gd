@@ -51,7 +51,8 @@ func populate(book) -> void:
 		ledger.button(summary,continue_label,func(): ledger.act(game.continue_work()))
 	for trip in game.expeditions:
 		if not trip.event.is_empty(): expedition(trip)
-	ledger.wait_for_party()
+	if State.Supply.has_caravan(game): _caravans()
+	else: ledger.wait_for_party()
 	for trip in game.expeditions:
 		if trip.event.is_empty(): expedition(trip)
 	var contract: Dictionary = game.crossing.contract
@@ -84,6 +85,23 @@ func populate(book) -> void:
 		tab("История донесений" + count,archive)
 	var show_launch: bool = launch.get_child_count() > 0 and ledger.planning and game.can_act()
 	select(launch if show_launch else summary)
+
+func _caravans() -> void:
+	var earliest := State.Supply.PERIOD
+	for resource in State.Supply.ARTELS:
+		if not game.supply.get(resource,{}).has("due"): continue
+		var cargo := State.Supply.shipment(game,resource)
+		earliest = mini(earliest,cargo.hours)
+		line(summary,"%s  ·  %d ч" % [State.Supply.ARTELS[resource].name,cargo.hours],Palette.GOLD,19)
+		var load_text := "%s  ·  %d %s" % [cargo.carrier,cargo.amount,State.GOODS[resource].name]
+		if cargo.price: load_text += "  ·  %d зол." % cargo.price
+		line(summary,load_text)
+		if not cargo.reason.is_empty(): line(summary,cargo.reason,Palette.CORAL,15)
+	var nearest: Dictionary = game.next_expedition_report()
+	if not nearest.is_empty() and game.trip_hours(nearest) <= earliest: ledger.wait_for_party()
+	elif game.can_act():
+		ledger.button(summary,"Ждать рейса  ·  %d ч" % earliest,func(): ledger.act(game.wait_hours(earliest)))
+	ledger.button(summary,"К поставкам",func(): ledger.navigate(3))
 
 func page() -> VBoxContainer:
 	var box := VBoxContainer.new()

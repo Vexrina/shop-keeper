@@ -1,5 +1,6 @@
 extends SceneTree
 const State = preload("res://scripts/campaign_state.gd")
+const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 var failures: int = 0
 var checks: int = 0
 func check(ok: bool, message: String) -> void:
@@ -74,8 +75,8 @@ func _initialize() -> void:
 		if visits.has(person_id): repeated = true
 		visits[person_id] = true
 		var kind: int = int(customer.kind)
-		while trading.iron < int(State.RECIPES[kind].iron): trading.buy("iron")
-		while trading.wood < int(State.RECIPES[kind].wood): trading.buy("wood")
+		MarketVisit.stock(trading,"iron",State.RECIPES[kind].iron)
+		MarketVisit.stock(trading,"wood",State.RECIPES[kind].wood)
 		trading.craft(kind,0)
 		trading.sell(trading.next_id-1)
 	check(visits.size() >= 6 and repeated,"Different residents return through repeated real trade actions")

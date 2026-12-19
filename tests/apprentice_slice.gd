@@ -1,5 +1,6 @@
 ﻿extends SceneTree
 const Campaign = preload("res://scripts/campaign_state.gd")
+const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 const Rules = preload("res://scripts/apprentice_rules.gd")
 const ApprenticePanel = preload("res://scripts/apprentice_panel.gd")
 var failures := 0
@@ -17,7 +18,7 @@ func measure_orders(state) -> int:
 	for i in 6:
 		var recipe: Dictionary = state.RECIPES[int(state.orders[0].kind)]
 		for key in ["iron","wood"]:
-			if int(state.get(key)) < int(recipe[key]): state.buy(key)
+			MarketVisit.stock(state,key,recipe[key])
 		var before := int(state.orders_completed)
 		var kind := int(state.orders[0].kind)
 		state.craft(kind,0)

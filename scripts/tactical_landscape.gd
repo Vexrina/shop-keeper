@@ -2,6 +2,7 @@ extends Node3D
 
 const Rules = preload("res://scripts/tactical_rules.gd")
 const Ferry = Rules.CrossingBattle
+const Models = preload("res://scripts/model_stage.gd")
 const SPACING := 1.65
 const WOOD := Color("9a633f")
 const OAK := Color("542e21")
@@ -165,14 +166,8 @@ func build(state: Dictionary) -> void:
 			ground(pos,terrain)
 	if crossing:
 		build_ferry()
-		chest = Node3D.new()
-		chest.name = "Tools"
-		add_child(chest)
-		chest.position = location(Ferry.TOOLS)
-		box(chest,Vector3(0,0.35,0),Vector3(1,0.7,0.73),WOOD)
-		for x in [-0.38,0.38]:
-			box(chest,Vector3(x,0.35,0),Vector3(0.095,0.75,0.78),GOLD)
-		box(chest,Vector3(0,0.79,0),Vector3(0.32,0.12,0.09),OAK)
+		if Rules.is_last_ferry(battle): siege()
+		else: tools()
 		banks()
 		for z in [-4.3,14.4]:
 			scenery.add(block,Vector3(1,-0.62,z),Vector3(18,1.14,7.2),GRASS.darkened(0.08))
@@ -185,6 +180,7 @@ func build(state: Dictionary) -> void:
 		for i in 10: tree(Vector3(-2.2-random.randf()*3,-0.08,i*1.43-1.6),random.randf_range(3.0,6.0))
 		for i in 12:
 			var stone := Vector3(10.55+random.randf()*0.5,-0.38,i*1.15-1.36)
+			if battle.layout == Rules.LastFerry.LANDING and stone.z >= location(Rules.LastFerry.LOWER_GATE).z-0.8: continue
 			if absf(stone.z - location(Ferry.GANGWAY).z) > 1.0:
 				pebble(stone,Vector3(1.6,0.7,1.4),Color("695e4a"))
 				tuft(stone+Vector3.UP*0.29,1.3)
@@ -203,6 +199,66 @@ func build(state: Dictionary) -> void:
 	add_child(land)
 	scenery = null
 
+func tools() -> void:
+	chest = Node3D.new()
+	chest.name = "Tools"
+	add_child(chest)
+	chest.position = location(Ferry.TOOLS)
+	box(chest,Vector3(0,0.35,0),Vector3(1,0.7,0.73),WOOD)
+	for x in [-0.38,0.38]:
+		box(chest,Vector3(x,0.35,0),Vector3(0.095,0.75,0.78),GOLD)
+	box(chest,Vector3(0,0.79,0),Vector3(0.32,0.12,0.09),OAK)
+
+func siege() -> void:
+	var repaired: bool = battle.layout == Rules.LastFerry.LANDING
+	if battle.son:
+		var gear := []
+		if not battle.first_shield.is_empty():
+			var shield: Dictionary = battle.first_shield.duplicate()
+			shield.type_id = "shield"
+			gear.append(shield)
+		var son := Models.build_character({"id":"nim"},gear)
+		son.name = "FerryGuide"
+		add_child(son)
+		son.position = location(Ferry.ROPE) + Vector3(1.74,0,-0.36)
+		son.rotation.y = -0.97
+		son.scale *= 0.88
+		post(son,Vector3(0,1.37,0),0.23,0.105,Color("ffcf68"),0.87,10)
+		for i in 7:
+			scenery.add(block,son.position+Vector3((i-3)*0.27,-0.08,0),Vector3(0.26,0.16,1.08),WOOD)
+		post(self,son.position-Vector3.UP*0.49,0.16,0.85,OAK)
+	board_marker(Ferry.GANGWAY,0.0)
+	if repaired:
+		board_marker(Rules.LastFerry.LOWER_GATE,0.45)
+	else:
+		var end := location(50)
+		for i in 5:
+			var length := 0.46+0.31*sin(i*5.0)
+			var offset := Vector3(0.81+length/2,-0.2,(i-1)*0.27)
+			scenery.add(block,end+offset,Vector3(length,0.12,0.24),WOOD,Basis(Vector3.BACK,-0.43))
+		post(self,end+Vector3(1.17,-0.21,1.56),0.14,0.95,OAK).rotation.z = 0.43
+	for at in [Vector3(-1.6,0,2.1),Vector3(-1.6,0,7.8),Vector3(3.1,0,-1.7)]:
+		for i in 7:
+			var offset := Vector3(0,0.68,(i-3)*0.34)
+			var angle := sin(i*1.95)*0.20
+			scenery.add(block,at+offset,Vector3(0.35,1.35,0.27),OAK,Basis(Vector3.BACK,angle))
+		scenery.add(block,at+Vector3(0.22,0.91,0),Vector3(0.14,0.24,2.7),WOOD)
+		for i in 6:
+			var fire := post(self,at+Vector3(-0.2,1.1,(i-2)*0.28),0.32,1.45+0.38*cos(i*2),Color("ff761c"),0.02,6)
+			flames.append(fire)
+			post(self,fire.position+Vector3(0.19,0.18,0),0.16,0.97,Color("ffbd28"),0.02,5)
+
+func board_marker(cell: int, angle: float) -> void:
+	var marker := Node3D.new()
+	marker.name = "Boarding_%d" % cell
+	add_child(marker)
+	marker.position = location(cell)
+	marker.rotation.y = angle
+	for i in 2:
+		for sign_z in [-1,1]:
+			var x := 0.43-i*0.48
+			beam(marker,Vector3(x-0.3,0.025,sign_z*0.37),Vector3(x,0.025,0),0.076,Color("f9d775"))
+
 func banks() -> void:
 	for side in [-1,1]:
 		for i in 12:
@@ -212,18 +268,20 @@ func banks() -> void:
 			tree(pos+Vector3.UP*0.91,3.8+1.6*cos(i))
 	for i in 30:
 		var z := i*0.54-3.1
+		if battle.layout == Rules.LastFerry.LANDING and z > 5: continue
 		if absf(z-5.0)<2.05: continue
 		var point := Vector3(11.02+cos(i*1.3)*0.46,-0.34,z)
 		for j in 3:
 			scenery.add(reed_mesh,point+Vector3(j*0.07,0.23,0),Vector3(0.03,0.54+0.19*sin(i+j),0.03),
 				Color("839446"),Basis(Vector3.BACK,0.26*cos(j*2.2+i)))
+	var edge := 8.31 if battle.layout == Rules.LastFerry.PIER else 9.95
 	for z in [8.98,10.48]:
-		for x in [6.05,9.95]:
+		for x in [6.05,edge]:
 			var pos := Vector3(x,0,z)
 			post(self,pos,0.1,0.78,OAK)
 			post(self,pos+Vector3.UP*0.32,0.115,0.095,Color("d3b075"))
 	beam(self,Vector3(6.05,0.31,10.48),Vector3(8,0.22,10.48),0.045,GOLD)
-	beam(self,Vector3(8,0.22,10.48),Vector3(9.95,0.31,10.48),0.045,GOLD)
+	beam(self,Vector3(8,0.22,10.48),Vector3(edge,0.31,10.48),0.045,GOLD)
 
 func tuft(at: Vector3, factor: float) -> void:
 	for i in 3:
@@ -301,7 +359,8 @@ func build_ferry() -> void:
 		for x in [-0.77,1.57]:
 			post(boat,Vector3(x,0.13,z),0.105,0.74,OAK)
 			beam(boat,Vector3(x,0.16,z),Vector3(0.42,0.34,z+side*0.44),0.17,OAK)
-			if x < 0: box(boat,Vector3(x,0.09,z*0.7),Vector3(0.14,0.3,1.27),OAK)
+			if x < 0 and not (z > 0 and battle.layout == Rules.LastFerry.LANDING):
+				box(boat,Vector3(x,0.09,z*0.7),Vector3(0.14,0.3,1.27),OAK)
 	box(boat,Vector3(1.59,0.01,0),Vector3(0.15,0.48,4.0),WOOD)
 	post(boat,Vector3(1.37,1.65,-1.57),0.085,3.44,OAK)
 	beam(boat,Vector3(1.36,3.18,-1.57),Vector3(2.6,3.18,-1.57),0.064,GOLD)

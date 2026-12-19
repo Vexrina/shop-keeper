@@ -6,6 +6,7 @@ signal draft_changed
 
 const Stage3D = preload("res://scripts/bench_stage.gd")
 const Equipment = preload("res://scripts/equipment_catalog.gd")
+const Materials = preload("res://scripts/material_rules.gd")
 const Strokes = preload("res://scripts/craft_strokes.gd")
 const Palette = preload("res://scripts/map_theme.gd")
 const RECIPES = preload("res://scripts/campaign_state.gd").RECIPES
@@ -22,6 +23,7 @@ var quality := 0
 var max_quality := 1
 var available_recipes: Array = [0,1,2]
 var processing := "standard"
+var stock_material := ""
 var stage := "assembly"
 var placed: Array = [false,false,false]
 var hits: Array = [0,0,0]
@@ -57,10 +59,25 @@ func _cancel_input() -> void:
 	queue_redraw()
 
 func work_blocker() -> String:
-	return campaign.craft_reason(kind,quality,processing) if campaign else ""
+	return campaign.craft_reason(kind,quality,processing,stock_material) if campaign else ""
 
 func preview() -> Dictionary:
-	return Equipment.craft_stats(RECIPES[kind], quality, processing)
+	return Materials.stats(campaign.materials if campaign else Materials.initial(),RECIPES[kind],quality,processing,stock_material)
+
+func samples() -> Array:
+	if not campaign: return []
+	var choices := Materials.options(kind).filter(func(key): return campaign.materials.learned.has(key))
+	if not choices.is_empty(): choices.push_front("")
+	return choices
+
+func sample_rect(index: int) -> Rect2:
+	return Rect2(27,107+index*51,206,45)
+
+func select_sample(key: String) -> void:
+	if stage != "assembly" or pending_recipe >= 0 or key not in samples(): return
+	stock_material = key
+	if key == "linden": processing = "light"
+	changed("place")
 
 func local_point(value: Vector2) -> Vector2:
 	return value / size * Vector2(1280,720)
@@ -79,6 +96,7 @@ func select_processing(index: int) -> bool:
 	var options := Equipment.processing_options(kind)
 	if pending_recipe >= 0 or stage != "assembly" or index < 0 or index >= options.size(): return false
 	processing = options[index]
+	if not Materials.fits(kind,processing,stock_material): stock_material = ""
 	changed()
 	return true
 
@@ -149,6 +167,7 @@ func _start_recipe(index: int) -> void:
 	_cancel_input()
 	kind = index
 	processing = Equipment.normalize_processing(kind, processing)
+	stock_material = ""
 	stage = "assembly"
 	placed = [false,false,false]
 	spark_time = 0
@@ -160,7 +179,9 @@ func export_draft() -> Dictionary:
 	if stage == "finished": return {}
 	var points: Array = []
 	for point in patches: points.append([point.x,point.y])
-	return {"kind":kind,"quality":quality,"processing":processing,"stage":stage,"placed":placed.duplicate(),"hits":hits.duplicate(),"patches":points}
+	var draft := {"kind":kind,"quality":quality,"processing":processing,"stage":stage,"placed":placed.duplicate(),"hits":hits.duplicate(),"patches":points}
+	if stock_material != "": draft.material = stock_material
+	return draft
 
 func restore_draft(data: Dictionary) -> void:
 	var index := int(data.get("kind",0))
@@ -181,6 +202,8 @@ func restore_draft(data: Dictionary) -> void:
 	kind = index
 	quality = clampi(int(data.get("quality",0)),0,maxi(0,max_quality-1))
 	processing = Equipment.normalize_processing(kind, str(data.get("processing","standard")))
+	stock_material = str(data.get("material",""))
+	if stock_material not in samples() or not Materials.fits(kind,processing,stock_material): stock_material = ""
 	stage = step
 	placed = data.placed.duplicate()
 	hits = data.hits.map(func(value): return int(value == 1))
@@ -308,6 +331,11 @@ func _press() -> void:
 			else: reset_recipe(index)
 			return
 	if stage == "assembly":
+		var choices := samples()
+		for i in choices.size():
+			if sample_rect(i).has_point(pointer):
+				select_sample(choices[i])
+				return
 		for index in Equipment.processing_options(kind).size():
 			if processing_rect(index).has_point(pointer):
 				select_processing(index)
@@ -397,9 +425,23 @@ func draw_recipe() -> void:
 	var cost: Vector2i = stats.cost
 	var supplies := "Железо ×%d    Дерево ×%d" % [cost.x,cost.y]
 	if campaign: supplies = "Железо %d из %d    Дерево %d из %d" % [cost.x,campaign.iron,cost.y,campaign.wood]
+	if stock_material != "":
+		supplies += "    %s · %s" % [Equipment.MATERIALS[stock_material],"остаток" if stats.gold == 0 else "−%d зол." % stats.gold]
 	var line := "%s    ·    %d ч    ·    Сила %d    ·    Цена %d зол." % [supplies,stats.hours,stats.power,stats.price]
 	var y := 149
 	if stage == "assembly":
+		var choices := samples()
+		for i in choices.size():
+			var key: String = choices[i]
+			var area := sample_rect(i)
+			var title: String = Equipment.MATERIALS.get(key,"Базовый")
+			if key != "":
+				var plan := Materials.stats(campaign.materials,RECIPES[kind],quality,processing,key)
+				title += " · %d зол." % plan.gold if plan.gold else " · запас"
+			draw_option(area,"",stock_material == key)
+			label_at(title,area.get_center()+Vector2(22,0),16,Palette.GOLD if stock_material == key else Palette.IVORY)
+			if key != "" and area.has_point(pointer):
+				caption(Materials.SPECIAL[key].effect,Vector2(176,272),15,Palette.GOLD)
 		var options := Equipment.processing_options(kind)
 		for i in options.size():
 			var title: String = Equipment.VARIANTS[options[i]]

@@ -1,6 +1,7 @@
 extends SceneTree
 
 const State = preload("res://scripts/campaign_state.gd")
+const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 const Crossing = preload("res://scripts/crossing_state.gd")
 const Contract = preload("res://scripts/crossing_contract.gd")
 const SAVE := "user://crossing_contract_test.json"
@@ -86,8 +87,8 @@ func test_visits() -> void:
 	check("оплачен полностью" in Contract.orders_text(game), "Show final payment")
 	check(game.hours == hours and game.orders[0].due == due and game.orders_completed == 3, "Preserve time and ordinary order deadline")
 	check(game.visitor.character_id == visitor.character_id and game.visitor_cursor == cursor, "Keep customer and queue")
-	game.buy("wood")
-	game.buy("iron")
+	MarketVisit.buy(game,"wood")
+	MarketVisit.buy(game,"iron")
 	game.sell(shield(game), true)
 	game.unlock_expeditions()
 	game.unlock_party()
@@ -122,8 +123,8 @@ func ready_game(processing: String):
 	open_workshop(game)
 	game.upgrade()
 	game.unlock_expeditions()
-	game.buy("wood")
-	game.buy("iron")
+	MarketVisit.buy(game,"wood")
+	MarketVisit.buy(game,"iron")
 	Contract.deliver_first(game, shield(game, processing, 1))
 	Contract.second_visit(game)
 	check(game.phase == 1 and game.crossing.contract.stage == "ready" and Contract.second_pending(game), "Ready with license and an open order")
@@ -211,8 +212,8 @@ func test_return(mask: int, tools: bool, processing: String) -> void:
 	check(game.export_data() == before, "Repeated visit, return, medicine and repair are inert")
 	if mask == 4:
 		if not tools:
-			game.buy("wood")
-			game.buy("iron")
+			MarketVisit.buy(game,"wood")
+			MarketVisit.buy(game,"iron")
 		var balance: int = game.gold
 		Contract.deliver_second(game, shield(game))
 		check(game.gold == balance + 60 and game.crossing.contract.stage == "returned", "Second shield payable after return")
