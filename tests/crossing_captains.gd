@@ -1,8 +1,8 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign_state.gd")
-const Captains = preload("res://scripts/crossing_captains.gd")
-const Region = preload("res://scripts/region_slice.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Captains = preload("res://scripts/crossing/crossing_captains.gd")
+const Region = preload("res://scripts/expeditions/region_slice.gd")
 const SAVE := "user://crossing_captains_test.json"
 var checks := 0
 var failures := 0

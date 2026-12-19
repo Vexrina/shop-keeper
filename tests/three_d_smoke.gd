@@ -1,8 +1,8 @@
 extends SceneTree
 ## Asset and presentation acceptance; fixtures do not modify the user's save.
-const State = preload("res://scripts/campaign_state.gd")
-const Stage = preload("res://scripts/model_stage.gd")
-const Preview = preload("res://scripts/model_preview.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Stage = preload("res://scripts/common/model_stage.gd")
+const Preview = preload("res://scripts/common/model_preview.gd")
 const TEST_SAVE = "user://three_d_smoke_test.json"
 var checks: int = 0
 var failures: int = 0

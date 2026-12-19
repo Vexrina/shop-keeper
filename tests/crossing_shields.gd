@@ -1,9 +1,9 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign_state.gd")
-const Equipment = preload("res://scripts/equipment_catalog.gd")
-const Contract = preload("res://scripts/crossing_contract.gd")
-const Recon = preload("res://scripts/crossing_recon.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Equipment = preload("res://scripts/common/equipment_catalog.gd")
+const Contract = preload("res://scripts/crossing/crossing_contract.gd")
+const Recon = preload("res://scripts/crossing/crossing_recon.gd")
 const Craft = preload("res://tests/craft_methods.gd")
 const SAVE := "user://crossing_shields_test.json"
 var failures := 0

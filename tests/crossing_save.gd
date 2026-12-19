@@ -1,6 +1,6 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign_state.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
 const SAVE := "user://crossing_route_test.json"
 var failures := 0
 

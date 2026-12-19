@@ -1,8 +1,8 @@
 ﻿extends SceneTree
-const Campaign = preload("res://scripts/campaign_state.gd")
+const Campaign = preload("res://scripts/campaign/campaign_state.gd")
 const MarketVisit = preload("res://tests/helpers/market_visit.gd")
-const Rules = preload("res://scripts/apprentice_rules.gd")
-const ApprenticePanel = preload("res://scripts/apprentice_panel.gd")
+const Rules = preload("res://scripts/npc/apprentice_rules.gd")
+const ApprenticePanel = preload("res://scripts/npc/apprentice_panel.gd")
 var failures := 0
 
 func check(ok: bool, message: String) -> void:
@@ -57,7 +57,7 @@ func run() -> void:
 	check(state.occupation("nim") == "apprentice","Worker is unavailable to other roles")
 	var room := Node3D.new()
 	root.add_child(room)
-	var actor = preload("res://scripts/apprentice_actor.gd")
+	var actor = preload("res://scripts/npc/apprentice_actor.gd")
 	actor.sync(room,state)
 	actor.sync(room,state)
 	check(room.get_child_count() == 1 and room.get_child(0).get_meta("character_id") == "nim","One permanent worker model despite refresh")

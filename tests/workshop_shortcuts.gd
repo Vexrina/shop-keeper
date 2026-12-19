@@ -1,7 +1,7 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign_state.gd")
-const Board = preload("res://scripts/tactical_board.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Board = preload("res://scripts/battle/tactical_board.gd")
 const Craft = preload("res://tests/craft_methods.gd")
 const SAVE := "user://workshop_shortcuts.json"
 var ui

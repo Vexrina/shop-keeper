@@ -1,6 +1,6 @@
 extends SceneTree
-const State = preload("res://scripts/campaign_state.gd")
-const World = preload("res://scripts/walking_world.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const World = preload("res://scripts/shop/walking_world.gd")
 const SAVE = "user://fps_shop_smoke.json"
 var ui
 var checks: int = 0

@@ -1,11 +1,11 @@
 extends SceneTree
 
-const Board = preload("res://scripts/tactical_board.gd")
-const State = preload("res://scripts/campaign_state.gd")
-const Field = preload("res://scripts/crossing_battle.gd")
-const Rules = preload("res://scripts/tactical_rules.gd")
-const People = preload("res://scripts/character_catalog.gd")
-const Crossing = preload("res://scripts/crossing_state.gd")
+const Board = preload("res://scripts/battle/tactical_board.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Field = preload("res://scripts/battle/crossing_battle.gd")
+const Rules = preload("res://scripts/battle/tactical_rules.gd")
+const People = preload("res://scripts/npc/character_catalog.gd")
+const Crossing = preload("res://scripts/crossing/crossing_state.gd")
 
 var board := Board.new()
 var checks := 0

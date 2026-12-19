@@ -1,12 +1,12 @@
 extends SceneTree
 
-const Auto = preload("res://scripts/crossing_auto.gd")
-const State = preload("res://scripts/campaign_state.gd")
-const Captains = preload("res://scripts/crossing_captains.gd")
-const Crossing = preload("res://scripts/crossing_state.gd")
-const Field = preload("res://scripts/crossing_battle.gd")
-const Region = preload("res://scripts/region_slice.gd")
-const Tactical = preload("res://scripts/tactical_rules.gd")
+const Auto = preload("res://scripts/battle/crossing_auto.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Captains = preload("res://scripts/crossing/crossing_captains.gd")
+const Crossing = preload("res://scripts/crossing/crossing_state.gd")
+const Field = preload("res://scripts/battle/crossing_battle.gd")
+const Region = preload("res://scripts/expeditions/region_slice.gd")
+const Tactical = preload("res://scripts/battle/tactical_rules.gd")
 const SAVE := "user://crossing_auto_approach.json"
 var checks := 0
 var failures := 0

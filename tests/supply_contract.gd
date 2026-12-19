@@ -1,6 +1,6 @@
 extends SceneTree
 
-const Campaign = preload("res://scripts/campaign_state.gd")
+const Campaign = preload("res://scripts/campaign/campaign_state.gd")
 const Supply = Campaign.Supply
 const FILE := "user://supply_contract_test.json"
 var checks := 0

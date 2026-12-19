@@ -1,20 +1,20 @@
 extends Control
 ## The primary interface is a room. Books and maps are opened through objects in it.
 
-const State = preload("res://scripts/campaign_state.gd")
-const MapTheme = preload("res://scripts/map_theme.gd")
-const Ledger = preload("res://scripts/ledger.gd")
-const Bench = preload("res://scripts/craft_bench.gd")
-const Board = preload("res://scripts/tactical_board.gd")
-const Mastery = preload("res://scripts/mastery_view.gd")
-const Display = preload("res://scripts/shop_display.gd")
-const SupplyView = preload("res://scripts/supply_view.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const MapTheme = preload("res://scripts/common/map_theme.gd")
+const Ledger = preload("res://scripts/campaign/ledger.gd")
+const Bench = preload("res://scripts/crafting/craft_bench.gd")
+const Board = preload("res://scripts/battle/tactical_board.gd")
+const Mastery = preload("res://scripts/players/mastery_view.gd")
+const Display = preload("res://scripts/shop/shop_display.gd")
+const SupplyView = preload("res://scripts/market/supply_view.gd")
 const STALLS := {"ironworks":"iron","timberyard":"wood","bakery":"food"}
-const ShopWorld = preload("res://scripts/walking_world.gd")
-const CrossingPanel = preload("res://scripts/crossing_panel.gd")
-const Dialogue = preload("res://scripts/counter_dialogue.gd")
-const CrossingVisit = preload("res://scripts/crossing_visit.gd")
-const SiegeVisit = preload("res://scripts/siege_visit.gd")
+const ShopWorld = preload("res://scripts/shop/walking_world.gd")
+const CrossingPanel = preload("res://scripts/crossing/crossing_panel.gd")
+const Dialogue = preload("res://scripts/npc/counter_dialogue.gd")
+const CrossingVisit = preload("res://scripts/crossing/crossing_visit.gd")
+const SiegeVisit = preload("res://scripts/campaign/siege_visit.gd")
 const Contract = State.Contract
 const Recon = State.Recon
 const INK = Color("382b20")

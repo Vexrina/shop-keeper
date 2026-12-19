@@ -1,10 +1,10 @@
 extends SceneTree
 
-const Board = preload("res://scripts/tactical_board.gd")
+const Board = preload("res://scripts/battle/tactical_board.gd")
 const Rules = Board.Rules
 const Ferry = Rules.CrossingBattle
 const Last = Rules.LastFerry
-const Models = preload("res://scripts/model_stage.gd")
+const Models = preload("res://scripts/common/model_stage.gd")
 const SHIELD := {"id":5,"processing":"reinforced","quality":1}
 var checks := 0
 var failures := 0

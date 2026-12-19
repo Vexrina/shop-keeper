@@ -2,12 +2,12 @@ extends SceneTree
 
 const Craft = preload("res://tests/craft_methods.gd")
 
-const State = preload("res://scripts/campaign_state.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
 const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 const Recon = State.Recon
 const Contract = State.Contract
 const Tactical = State.Tactical
-const MapView = preload("res://scripts/region_map_view.gd")
+const MapView = preload("res://scripts/expeditions/region_map_view.gd")
 const SAVE := "user://crossing_ui_test.json"
 var ui
 var game

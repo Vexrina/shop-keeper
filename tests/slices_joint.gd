@@ -1,9 +1,9 @@
 extends "res://tests/courtyard_smoke.gd"
 
-const Apprentice = preload("res://scripts/apprentice_rules.gd")
+const Apprentice = preload("res://scripts/npc/apprentice_rules.gd")
 const MarketVisit = preload("res://tests/helpers/market_visit.gd")
-const Tactical = preload("res://scripts/tactical_rules.gd")
-const Board = preload("res://scripts/tactical_board.gd")
+const Tactical = preload("res://scripts/battle/tactical_rules.gd")
+const Board = preload("res://scripts/battle/tactical_board.gd")
 const JOINT_SAVE := "user://slices_joint_test.json"
 
 func round_trip(state):

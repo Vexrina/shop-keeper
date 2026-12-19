@@ -1,9 +1,9 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign_state.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
 const MarketVisit = preload("res://tests/helpers/market_visit.gd")
-const Crossing = preload("res://scripts/crossing_state.gd")
-const Contract = preload("res://scripts/crossing_contract.gd")
+const Crossing = preload("res://scripts/crossing/crossing_state.gd")
+const Contract = preload("res://scripts/crossing/crossing_contract.gd")
 const SAVE := "user://crossing_contract_test.json"
 var checks := 0
 var failures := 0

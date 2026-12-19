@@ -26,36 +26,29 @@
 
 ## Структура кода
 
-Игровые скрипты находятся в `scripts/`. Сохраняй принятую разбивку по обязанностям и имена файлов в `snake_case`.
+В корне `scripts/` оставлены `main.gd` (запуск, ввод, окна и сохранение) и `game_state.gd` (совместимость со старым путём). Новые скрипты называй в `snake_case` и клади в каталог соответствующей механики. Общий код игрока и NPC размещай в `common/`.
 
-| Область | Файлы и ответственность |
+| Каталог в `scripts/` | Файлы и ответственность |
 | --- | --- |
-| Запуск и интерфейс | `main.gd` связывает игру, ввод, окна и сохранение. `ledger.gd` отвечает за книгу и отряды, `counter_dialogue.gd` за субтитры и ответы у прилавка |
-| Склад и заказы | `shop_display.gd` и `stock_stage.gd` показывают витрину, осмотр и доску заказов. `party_view.gd` и `party_stage.gd` отвечают за выбор людей в 3D и выдачу вещей |
-| Покупатели и материалы | `return_orders.gd` ведёт повторные визиты и ремонт, `repair_view.gd` показывает работу с вещью заказчика. `material_rules.gd` хранит правила освоения и расхода заготовок |
-| Снабжение | `supply_rules.gd` ведёт сделки, охрану и поставки. `supply_view.gd` отвечает за выбор товара и разговоры, `supply_stage.gd` за камеру, освещение и позы |
-| Рынок | `market_mesh.gd` собирает геометрию, `market_square.gd` строит площадь и прилавок, `market_goods.gd` и `market_people.gd` создают товары и облик горожан |
-| Кампания | `campaign_state.gd` хранит состояние, двигает время и связывает подсистемы. `game_state.gd` оставлен для совместимости со старым путём |
-| Мир от первого лица | `walking_world.gd` расширяет `shop_world.gd`. Движение и камера находятся в `player_controller.gd` |
-| Ремесло | `craft_bench.gd` управляет сборкой и обработкой изделия, `craft_strokes.gd` задаёт движения инструментов, `bench_stage.gd` показывает верстак в 3D, `mastery_view.gd` отвечает за уровни и доступ к Ниму |
-| Персонажи и снаряжение | `character_catalog.gd` и `equipment_catalog.gd` содержат определения и правила работы с данными |
-| Походы | `departure_rules.gd` проверяет отправку, `region_slice.gd` описывает пути и события. `expedition_map.gd` связывает походы и донесения, `region_map_view.gd` и `region_landscape.gd` показывают карту, `map_theme.gd` задаёт её оформление |
-| Тактика | `tactical_rules.gd` рассчитывает бой, `tactical_board.gd` связывает команды и тренировку с правилами. `crossing_board.gd` управляет камерой и выбором на поле, `tactical_landscape.gd` строит местность в 3D |
-| Контракт у переправы | `crossing_state.gd` задаёт формат состояния и итога, `crossing_contract.gd` ведёт визиты, заказы, помощь и ремонт, `crossing_visit.gd` показывает встречу у прилавка |
-| Подготовка переправы | `crossing_recon.gd` отвечает за сведения и маршруты, `crossing_captains.gd` за капитанов, доверие и приказы, `crossing_panel.gd` за выбор группы на карте, `crossing_preview.gd` за схему подходов |
-| Спасение у парома | `crossing_battle.gd` задаёт карту и движение пассажиров, `crossing_auto.gd` выбирает действия капитана по общим тактическим правилам |
-| Осада и исход | `siege_rules.gd` связывает оборону, последний рейс и итоги кампании. `last_ferry.gd` задаёт поле и семьи. `siege_visit.gd` показывает разговор и эпилог |
-| Подмастерье | `apprentice_rules.gd` управляет заданиями и занятостью, `apprentice_panel.gd` и `apprentice_actor.gd` отвечают за интерфейс и представление в мире |
-| Модели | `model_stage.gd` и `model_preview.gd` работают с 3D-моделями из `assets/models3d/`. Исходник Blender лежит в `art_source/`, генератор — `tools/build_shop_3d.py` |
-| Движение | `character_motion.gd` строит скелет персонажа и привязывает одежду и снаряжение. При изменении моделей проверяй имена узлов и материалов |
+| `players/` | `player_controller.gd` управляет движением и камерой игрока. `mastery_view.gd` показывает уровни мастерства и доступ к Ниму |
+| `npc/` | `character_catalog.gd` описывает горожан и наёмников. `counter_dialogue.gd` ведёт разговор у прилавка, `return_orders.gd` отвечает за повторные визиты и ремонт. Задания, интерфейс и модель подмастерья находятся в `apprentice_rules.gd`, `apprentice_panel.gd` и `apprentice_actor.gd` |
+| `battle/` | `tactical_rules.gd` рассчитывает бой, `tactical_board.gd` связывает команды и тренировку с правилами. `crossing_board.gd` управляет камерой и выбором на поле, `tactical_landscape.gd` строит местность. `crossing_battle.gd` и `crossing_auto.gd` отвечают за спасение у парома и решения капитана, `last_ferry.gd` за поле и семьи на последнем рейсе |
+| `common/` | `equipment_catalog.gd` описывает снаряжение, `character_motion.gd` связывает скелет, одежду и экипировку. `model_stage.gd` и `model_preview.gd` собирают и показывают модели. `character_art.gd`, `weapon_art.gd`, `location_art.gd` и `map_theme.gd` используются в разных экранах |
+| `campaign/` | `campaign_state.gd` хранит состояние, двигает время и связывает подсистемы. `ledger.gd` отвечает за книгу. `siege_rules.gd` связывает оборону, последний рейс и итоги кампании, `siege_visit.gd` показывает разговор и эпилог |
+| `shop/` | `walking_world.gd` расширяет `shop_world.gd` для игры от первого лица. `shop_display.gd` и `stock_stage.gd` показывают витрину, осмотр и доску заказов |
+| `crafting/` | `craft_bench.gd` управляет сборкой и обработкой изделия, `craft_strokes.gd` задаёт движения инструментов, `bench_stage.gd` показывает верстак в 3D. `material_rules.gd` хранит правила освоения и расхода заготовок, `repair_view.gd` показывает ремонт |
+| `market/` | `market_mesh.gd` собирает геометрию, `market_square.gd` строит площадь и прилавок, `market_goods.gd` и `market_people.gd` создают товары и облик горожан. `supply_rules.gd` ведёт сделки, охрану и поставки. `supply_view.gd` и `supply_stage.gd` отвечают за выбор товара, разговоры и 3D-сцену |
+| `expeditions/` | `party_view.gd` и `party_stage.gd` отвечают за выбор людей и выдачу вещей. `departure_rules.gd` проверяет отправку, `region_slice.gd` описывает пути и события. `expedition_map.gd` связывает походы и донесения, `region_map_view.gd` и `region_landscape.gd` показывают карту |
+| `crossing/` | `crossing_state.gd` хранит состояние контракта, `crossing_contract.gd` ведёт визиты, заказы, помощь и ремонт, `crossing_visit.gd` показывает встречу. `crossing_recon.gd` отвечает за разведку и маршруты, `crossing_captains.gd` за капитанов и приказы, `crossing_panel.gd` и `crossing_preview.gd` за выбор группы и схему подходов |
 
+- Модели лежат в `assets/models3d/`, исходник Blender в `art_source/`, генератор в `tools/build_shop_3d.py`. При изменении моделей проверяй имена узлов и материалов.
 - Выноси самостоятельные правила в небольшие модули по образцу `tactical_rules.gd` и `apprentice_rules.gd`. Представление передаёт команды и показывает результат. Используй одну реализацию расчётов для UI, симуляции и проверок.
 - При переносе скрипта перемещай его `.gd.uid`, обновляй пути `res://` в сценах, загрузках и тестах. При изменении структуры актуализируй карту выше.
 - Не редактируй вручную кэш `.godot/` и результаты сборки в `build/` и `dist/`. Если добавляешь каталог игровых ресурсов, проверь, что его копирует `tools/build_windows.ps1`.
 
 ## Время и сохранения
 
-- Общий ход времени задаёт `advance_hour()` в `campaign_state.gd`. Через него обновляются работа подмастерья, сроки заказов, походы и фронт. Во время активного боя часы остановлены. При завершении боя учитывается время из результата.
+- Общий ход времени задаёт `advance_hour()` в `scripts/campaign/campaign_state.gd`. Через него обновляются работа подмастерья, сроки заказов, походы и фронт. Во время активного боя часы остановлены. При завершении боя учитывается время из результата.
 - Сохраняй согласованность занятости людей, верстаков и выданных предметов. При прерывании работы и загрузке сохранения проверяй, что ресурсы списываются, изделия выдаются и результаты боя применяются ровно один раз.
 - Автосохранение — `user://shop_keeper_v2.json`. Текущая версия данных — 8, загрузка поддерживает версии 2–8. Имя файла и версия схемы меняются независимо.
 - На последнем рейсе нет похода. Час ручного боя проходит перед шестью часами исхода. Охрану обоза освобождай по прибытии груза или при начале осады.
@@ -75,7 +68,9 @@ godot --headless --path . --script res://tests/tactical_slice.gd
 - Для переправы выбирай соответствующий `tests/crossing_*.gd`. Оба режима, возвращение и сохранение последствий при осаде проверяет `tests/crossing_joint.gd`, интерфейс лавки и тактическое поле — `tests/crossing_ui.gd` и `tests/crossing_board.gd`.
 - Для витрины, найма и ремесла используй `tests/shop_display.gd`, `tests/party_view.gd` и `tests/craft_methods.gd`. Пробный бой, мастерство и сохранение черновика при занятом оружейном верстаке проверяет `tests/workshop_shortcuts.gd`.
 - Покупателей и заготовки проверяет `tests/workshop_materials.gd`, снабжение и рынок — `tests/supply_contract.gd` и `tests/supply_view.gd`, движение — `tests/character_motion.gd`. Для последнего рейса используй `tests/last_ferry_battle.gd`. Сценарий `tests/final_shift.gd` проверяет ремонт, выбор материала, осаду и исход.
-- Для кампании, мастерской, верстака, персонажей и экипировки смотри соответствующие сценарии `tests/iteration3_*.gd`. Для перемещения и взаимодействий подходят `tests/player_controller_smoke.gd`, `tests/fps_shop_smoke.gd` и `tests/courtyard_smoke.gd`.
+- Ход кампании и смену фаз проверяют `tests/campaign_progression.gd` и `tests/campaign_phases_ui.gd`. Для мастерской и черновиков на верстаке используй `tests/workshop_unlocks.gd` и `tests/bench_drafts.gd`.
+- Для отношений с покупателями, владения снаряжением и состава отряда используй `tests/customer_relationships.gd`, `tests/equipment_ownership.gd` и `tests/party_roster_ui.gd`.
+- Для перемещения и взаимодействий подходят `tests/player_controller_smoke.gd`, `tests/fps_shop_smoke.gd` и `tests/courtyard_smoke.gd`.
 - Для проверки изображения запускай `godot --path . --script res://tests/visual_smoke.gd` с рендерингом и просматривай снимки в `screenshots/`.
 - Для изменений в C#-плагине используй `dotnet build shop-keeper.csproj`. Проверки GDScript запускай через Godot. Учитывай код выхода и сообщения `SCRIPT ERROR` и `ERROR`.
 - Сборка Windows из PowerShell — `./tools/build_windows.ps1 -Godot 'C:/путь/Godot_console.exe'`. Скрипт создаёт отдельную копию проекта для экспорта, EXE и ZIP.

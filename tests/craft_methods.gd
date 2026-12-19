@@ -1,7 +1,7 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign_state.gd")
-const Bench = preload("res://scripts/craft_bench.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Bench = preload("res://scripts/crafting/craft_bench.gd")
 const SAVE := "user://craft_methods_test.json"
 var failures := 0
 var checks := 0

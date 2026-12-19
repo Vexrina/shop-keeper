@@ -1,9 +1,9 @@
 extends SceneTree
 
-const Rules = preload("res://scripts/tactical_rules.gd")
-const Field = preload("res://scripts/crossing_battle.gd")
-const Crossing = preload("res://scripts/crossing_state.gd")
-const People = preload("res://scripts/character_catalog.gd")
+const Rules = preload("res://scripts/battle/tactical_rules.gd")
+const Field = preload("res://scripts/battle/crossing_battle.gd")
+const Crossing = preload("res://scripts/crossing/crossing_state.gd")
+const People = preload("res://scripts/npc/character_catalog.gd")
 
 var checks := 0
 var failures := 0

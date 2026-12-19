@@ -1,7 +1,7 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign_state.gd")
-const Ledger = preload("res://scripts/ledger.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Ledger = preload("res://scripts/campaign/ledger.gd")
 var game := State.new()
 var book
 var panel

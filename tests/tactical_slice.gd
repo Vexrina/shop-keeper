@@ -1,5 +1,5 @@
 extends SceneTree
-const Rules = preload("res://scripts/tactical_rules.gd")
+const Rules = preload("res://scripts/battle/tactical_rules.gd")
 
 func _init() -> void:
 	call_deferred("run")
@@ -81,7 +81,7 @@ func run() -> void:
 	fighter.cell = 41
 	var before := int(fighter.hp)
 	assert(Rules.act(field,"move",42) and fighter.hp == before-2)
-	var board := preload("res://scripts/tactical_board.gd").new()
+	var board := preload("res://scripts/battle/tactical_board.gd").new()
 	battle = Rules.start(snapshot)
 	board.bind(battle)
 	root.add_child(board)

@@ -1,8 +1,8 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign_state.gd")
-const Region = preload("res://scripts/region_slice.gd")
-const Recon = preload("res://scripts/crossing_recon.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Region = preload("res://scripts/expeditions/region_slice.gd")
+const Recon = preload("res://scripts/crossing/crossing_recon.gd")
 const MEDIUM := Vector2(690,360)
 const LARGE := Vector2(770,420)
 const SMALL := Vector2(640,138)

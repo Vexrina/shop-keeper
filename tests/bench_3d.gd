@@ -1,6 +1,6 @@
 extends SceneTree
-const Bench = preload("res://scripts/craft_bench.gd")
-const Models = preload("res://scripts/model_stage.gd")
+const Bench = preload("res://scripts/crafting/craft_bench.gd")
+const Models = preload("res://scripts/common/model_stage.gd")
 const Craft = preload("res://tests/craft_methods.gd")
 var failures: int = 0
 var checks: int = 0

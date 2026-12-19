@@ -1,10 +1,10 @@
 extends SceneTree
 
-const Visit = preload("res://scripts/crossing_visit.gd")
-const World = preload("res://scripts/walking_world.gd")
-const State = preload("res://scripts/campaign_state.gd")
-const Contract = preload("res://scripts/crossing_contract.gd")
-const Crossing = preload("res://scripts/crossing_state.gd")
+const Visit = preload("res://scripts/crossing/crossing_visit.gd")
+const World = preload("res://scripts/shop/walking_world.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Contract = preload("res://scripts/crossing/crossing_contract.gd")
+const Crossing = preload("res://scripts/crossing/crossing_state.gd")
 const VIEW := Rect2(14,32,678,652)
 
 var world := World.new()

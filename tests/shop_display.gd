@@ -1,7 +1,7 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign_state.gd")
-const Display = preload("res://scripts/shop_display.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Display = preload("res://scripts/shop/shop_display.gd")
 const VIEW := Rect2(0,0,1280,720)
 var ui
 var game

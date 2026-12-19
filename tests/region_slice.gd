@@ -1,6 +1,6 @@
 extends SceneTree
 
-const Region = preload("res://scripts/region_slice.gd")
+const Region = preload("res://scripts/expeditions/region_slice.gd")
 
 func _init() -> void:
 	var failures := 0

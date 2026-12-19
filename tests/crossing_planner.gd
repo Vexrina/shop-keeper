@@ -1,8 +1,8 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign_state.gd")
-const Planner = preload("res://scripts/crossing_panel.gd")
-const Battle = preload("res://scripts/crossing_battle.gd")
+const State = preload("res://scripts/campaign/campaign_state.gd")
+const Planner = preload("res://scripts/crossing/crossing_panel.gd")
+const Battle = preload("res://scripts/battle/crossing_battle.gd")
 const BOUNDS := Rect2(40,75,1200,570)
 var game
 var panel: Planner
