@@ -202,6 +202,12 @@ func _move_hammer(bench) -> void:
 	hammer.rotation.z = 0 if bench.kind == 1 else 0.72
 	render_target_update_mode = SubViewport.UPDATE_ONCE
 
+func _cover_part(mesh: MeshInstance3D, material: Material) -> void:
+	# Godot can still query a hidden surface material when freeing a shared mesh instance.
+	for i in mesh.get_surface_override_material_count():
+		if mesh.get_surface_override_material(i): mesh.set_surface_override_material(i,null)
+	mesh.material_override = material
+
 func _workpiece(item: Dictionary, bench) -> void:
 	var kind: int = bench.kind
 	var model: Node3D = Models.build_item(item)
@@ -217,13 +223,13 @@ func _workpiece(item: Dictionary, bench) -> void:
 	for mesh in mesh_nodes(model):
 		var part := component_index(mesh.name,kind)
 		if bench.stage == "assembly" and part in Strokes.PARTS[kind] and not bench.placed[part]:
-			mesh.material_override = ghost
+			_cover_part(mesh,ghost)
 			continue
 		solid = true
 		if kind == 0 and part == 0 and bench.stage == "forge":
-			mesh.material_override = _surface(Color("ee7629"),true,0.55)
+			_cover_part(mesh,_surface(Color("ee7629"),true,0.55))
 		if kind == 2 and part == 0:
-			mesh.material_override = _surface(Color("57fdea"),true,1.3 if bench.stage == "ready" else 0.4)
+			_cover_part(mesh,_surface(Color("57fdea"),true,1.3 if bench.stage == "ready" else 0.4))
 	if solid: rendered_parts += 1
 	if kind == 1 and bench.stage == "forge": _axe_wedge(bench)
 	if kind == 3:
@@ -237,7 +243,7 @@ func _tray_part(item: Dictionary, bench, part: int) -> void:
 		mesh.visible = component_index(mesh.name,bench.kind) == part
 		if mesh.visible:
 			count += 1
-			if bench.kind == 2: mesh.material_override = _surface(Color("3becdc"),true,0.6)
+			if bench.kind == 2: _cover_part(mesh,_surface(Color("3becdc"),true,0.6))
 	var container := Node3D.new()
 	container.name = "Component%d" % part
 	pieces.add_child(container)

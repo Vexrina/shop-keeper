@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Main = preload("res://scripts/main.gd")
+const Models = preload("res://scripts/common/model_stage.gd")
 const State = Main.State
 const Siege = State.Siege
 const Rules = State.Tactical
@@ -147,6 +148,18 @@ func click_at(point: Vector2) -> void:
 		await process_frame
 	await settle()
 
+func check_blade(bench, stage: String) -> void:
+	var piece: Node = bench.model_view.pieces.get_node("Workpiece")
+	var blade := piece.find_child("Blade",true,false) as MeshInstance3D
+	check(bench.stage == stage and blade != null,"Sword blade at "+stage)
+	if not blade: return
+	check(not (blade.material_override and blade.get_surface_override_material(0)),"No hidden blade override at "+stage)
+	var surface := blade.get_active_material(0) as StandardMaterial3D
+	match stage:
+		"assembly": check(surface and surface.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA,"Transparent blade guide")
+		"forge": check(surface and surface.emission_enabled,"Hot blade during forging")
+		"ready": check(surface and surface.albedo_color.is_equal_approx(Models.STOCK_COLORS.fine_steel),"Polished blade shows fine steel")
+
 func visit() -> void:
 	ui = load("res://scenes/main.tscn").instantiate()
 	ui.save_enabled = false
@@ -179,6 +192,18 @@ func visit() -> void:
 	var blade: MeshInstance3D = bench.model_view.loose[0].find_child("Blade",true,false)
 	check(blade.get_surface_override_material(0) != null,"Only blade gets steel color")
 	await capture("steel")
+	check_blade(bench,"assembly")
+	for i in 3:
+		bench.place_part(i,bench.slot(i).get_center())
+		await settle()
+	check_blade(bench,"forge")
+	for i in 3:
+		bench.hammer(bench.hit_position(i))
+		await settle()
+	for point in bench.patches.duplicate(): bench.polish(point)
+	await settle()
+	check_blade(bench,"ready")
+	check(bench.take_item() and game.items.back().material_id == "fine_steel","Collect the steel sword")
 	ui.navigate_room("workshop")
 	ui.game = ready_city(true)
 	ui.game.siege_round = 2
