@@ -226,7 +226,7 @@ func _turn_page(delta: int) -> void:
 	_stock(page * StockStage.PAGE)
 
 func _empty_stock(missing: bool) -> void:
-	var kind := 0 if game.orders.is_empty() else int(game.orders[0].kind)
+	var kind := int(game.available_recipes().front()) if game.orders.is_empty() else int(game.orders[0].kind)
 	var plan := _recipe(kind)
 	var reason: String = plan.reason
 	var empty := Control.new()

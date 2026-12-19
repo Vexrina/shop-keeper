@@ -62,7 +62,8 @@ func work_blocker() -> String:
 	return campaign.craft_reason(kind,quality,processing,stock_material) if campaign else ""
 
 func preview() -> Dictionary:
-	return Materials.stats(campaign.materials if campaign else Materials.initial(),RECIPES[kind],quality,processing,stock_material)
+	if campaign: return campaign.craft_plan(kind,quality,processing,stock_material)
+	return Materials.stats(Materials.initial(),RECIPES[kind],quality,processing,stock_material)
 
 func samples() -> Array:
 	if not campaign: return []
@@ -327,7 +328,7 @@ func _press() -> void:
 		return
 	for index in RECIPES.size():
 		if recipe_rect(index).has_point(pointer):
-			if index not in available_recipes: warn("Сначала установите бронный верстак")
+			if index not in available_recipes: warn(campaign.recipe_reason(index) if campaign else "Рецепт закрыт")
 			else: reset_recipe(index)
 			return
 	if stage == "assembly":

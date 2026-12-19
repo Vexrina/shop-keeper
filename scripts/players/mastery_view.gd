@@ -41,6 +41,14 @@ func present(ui) -> void:
 		ui.button(body,"Мастерство кузнеца  ·  K",ui.trigger.bind("upgrade"))
 	else:
 		level_track(body,ui)
+		if not game.crates.is_empty():
+			var part: Dictionary = State.Workshop.FITTINGS[game.crates.front()]
+			ui.button(body,"%s · найти ящик %s" % [part.name,part.place],ui.fitting_market)
+		else:
+			var products := PackedStringArray()
+			for id in State.Workshop.FITTINGS:
+				if not game.workstations[id]: products.append(State.Workshop.FITTINGS[id].product.to_lower())
+			if not products.is_empty(): ui.button(body,"Оснащение на рынке · " + " и ".join(products),ui.fitting_market)
 		armor(body,ui)
 		var gap := Control.new()
 		gap.size_flags_vertical = SIZE_EXPAND_FILL
@@ -69,6 +77,7 @@ func level_track(body: VBoxContainer, ui) -> void:
 	var track := HBoxContainer.new()
 	track.add_theme_constant_override("separation",8)
 	body.add_child(track)
+	var sample_kind := int(game.available_recipes().front())
 	for i in State.MAX_QUALITY:
 		var tier := VBoxContainer.new()
 		tier.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -79,11 +88,12 @@ func level_track(body: VBoxContainer, ui) -> void:
 		bar.color = tint
 		tier.add_child(bar)
 		line(tier,"Q%d" % (i+1),28,tint).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		var sword := State.Equipment.craft_stats(State.RECIPES[0],i)
-		var sample := line(tier,"Меч  ·  сила %d" % sword.power,16,tint)
+		var recipe: Dictionary = State.RECIPES[sample_kind]
+		var stats: Dictionary = game.craft_plan(sample_kind,i)
+		var sample := line(tier,"%s  ·  сила %d" % [recipe.name,stats.power],16,tint)
 		sample.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		sample.mouse_filter = MOUSE_FILTER_STOP
-		sample.tooltip_text = "Железо %d    Дерево %d    %d ч" % [sword.cost.x,sword.cost.y,sword.hours]
+		sample.tooltip_text = "Железо %d    Дерево %d    %d ч" % [stats.cost.x,stats.cost.y,stats.hours]
 	if game.level < State.MAX_QUALITY:
 		var reason: String = game.upgrade_reason()
 		var title := "Улучшить мастерскую до Q%d  ·  %d зол.  ·  %d ч" % [game.level+1,game.upgrade_cost(),State.UPGRADE_HOURS]

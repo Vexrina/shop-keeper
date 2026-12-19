@@ -2,7 +2,7 @@ extends SceneTree
 
 const Main = preload("res://scripts/main.gd")
 const Models = preload("res://scripts/common/model_stage.gd")
-const State = Main.State
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const Siege = State.Siege
 const Rules = State.Tactical
 const Field = Rules.CrossingBattle
@@ -164,10 +164,11 @@ func visit() -> void:
 	ui = load("res://scenes/main.tscn").instantiate()
 	ui.save_enabled = false
 	ui.game = State.new()
+	preload("res://tests/helpers/story_start.gd").house(ui.game)
 	var game = ui.game
 	game.craft(0,0)
 	game.sell(1,true)
-	game.wait_hours(12)
+	game.wait_hours(24-game.hours%24)
 	root.add_child(ui)
 	ui.trigger("orders")
 	await click("Market_wood")

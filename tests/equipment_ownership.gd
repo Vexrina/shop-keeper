@@ -1,6 +1,6 @@
 extends SceneTree
 ## Integration acceptance for the stage 4–5 identity and ownership model.
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const TEST_SAVE = "user://equipment_ownership_test.json"
 var checks: int = 0
 var failures: int = 0

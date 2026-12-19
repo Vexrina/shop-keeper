@@ -152,11 +152,14 @@ func _caravan(resource: String, points: Dictionary, compact: bool) -> void:
 	if deal.mode == "active":
 		if remaining > road.interval: return
 		progress = float(remaining)/road.interval
-	var point := _on_track(tracks[route],points.shop.lerp(points[road.via],progress))
+	var point := _caravan_point(route,points,progress)
 	var box := _marker_box(point,Vector2(26 if compact else 57,24),-1 if route == "ridge_cut" else 1)
 	markers.append(box)
 	draw_line(point,box.get_center(),BRASS,2,true)
 	annotations.append(_draw_caravan.bind(box,remaining,compact))
+
+func _caravan_point(route: String, points: Dictionary, progress: float) -> Vector2:
+	return _on_track(tracks[route],points.shop.lerp(points[Region.road(route).via],progress))
 
 func _draw_caravan(box: Rect2, remaining: int, compact: bool) -> void:
 	draw_rect(box,DARK)
@@ -241,11 +244,11 @@ func _eye(pos: Vector2, color: Color) -> void:
 func _party(trip: Dictionary, point: Vector2, compact: bool) -> void:
 	var scout: bool = trip.get("purpose") == Region.SCOUT
 	var radius := 10 if compact else 13
-	var sign_y := -1 if trip.road_id == "ridge_cut" else 1
+	var sign_y := -1 if trip.get("road_id") == "ridge_cut" else 1
 	var box := _marker_box(point,Vector2(2*radius,2*radius+(12 if scout else 0)),sign_y)
 	markers.append(box)
 	var pos := box.get_center()+Vector2(0,6 if scout else 0)
-	var color: Color = TRACKS[trip.road_id]
+	var color: Color = TRACKS.get(trip.get("road_id",""),BRASS)
 	draw_line(point,pos,DARK,4,true)
 	draw_line(point,pos,color,2,true)
 	annotations.append(_draw_party.bind(trip,pos,radius,color,scout))

@@ -1,5 +1,5 @@
 ﻿extends SceneTree
-const Campaign = preload("res://scripts/campaign/campaign_state.gd")
+const Campaign = preload("res://tests/helpers/equipped_workshop.gd")
 const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 const Rules = preload("res://scripts/npc/apprentice_rules.gd")
 const ApprenticePanel = preload("res://scripts/npc/apprentice_panel.gd")

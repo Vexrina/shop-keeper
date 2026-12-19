@@ -203,10 +203,9 @@ func test_blocked() -> void:
 
 func test_saved_approach() -> void:
 	var game = State.new()
-	for i in 3:
-		game.craft(game.orders.front().kind, 0)
-		game.sell(game.next_id - 1, true)
+	preload("res://tests/helpers/story_start.gd").prepare_armor(game)
 	game.unlock_workstation("armor")
+	preload("res://tests/helpers/story_start.gd").prepare_license(game)
 	game.unlock_expeditions()
 	game.craft(3, 0)
 	State.Contract.deliver_first(game, game.next_id - 1)

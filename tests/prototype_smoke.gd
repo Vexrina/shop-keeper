@@ -1,6 +1,6 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 var failures: int = 0
 var checks: int = 0
@@ -217,6 +217,7 @@ func test_combat_and_front() -> void:
 func test_full_campaign():
 	var state = State.new()
 	earn(state, 4)
+	preload("res://tests/helpers/story_start.gd").prepare_license(state)
 	state.unlock_expeditions()
 	check(state.phase == 1, "Trade unlocks the expedition phase")
 	state.depart(0, 0)
@@ -235,6 +236,7 @@ func test_full_campaign():
 	state.depart(0, -1, 5, 5, 1, "personal")
 	complete_trips(state)
 	check(state.personal_done and state.completed >= 2, "Own party rescues the mayor's messenger")
+	preload("res://tests/helpers/story_routes.gd").finish_journeys(state)
 	state.start_war()
 	check(state.phase == 2 and state.war_start == state.hours, "War begins only after completing the peaceful progression")
 	var guard: int = 0
@@ -273,6 +275,8 @@ func mouse_event(position: Vector2, pressed: bool) -> InputEventMouseButton:
 
 func test_interface(ui) -> void:
 	ui.game = State.new()
+	preload("res://tests/helpers/story_start.gd").house(ui.game)
+	var start_hour: int = ui.game.hours
 	ui.navigate_room("workshop")
 	await process_frame
 	ui.world_view.player.spawn(Vector3(-4,0.12,1.0),0)
@@ -303,7 +307,7 @@ func test_interface(ui) -> void:
 		bench._gui_input(motion)
 	check(bench.stage == "ready", "Holding and moving the tool over the marks polishes the item")
 	bench._gui_input(mouse_event(Vector2(650,590)*scale,true))
-	check(ui.game.items.size() == 1 and ui.game.hours == 11, "Taking a manually crafted item invokes the timed economic action")
+	check(ui.game.items.size() == 1 and ui.game.hours == start_hour + 3, "Taking a manually crafted item invokes the timed economic action")
 	check(bench.stage == "assembly" and not bench.placed.any(func(value): return value), "Taking the item clears the bench for another craft")
 	root.push_input(mouse_event(Vector2(70,684)*ui.size/Vector2(1280,720),true),true)
 	await process_frame

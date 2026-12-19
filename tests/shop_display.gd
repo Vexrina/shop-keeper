@@ -1,6 +1,6 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const Display = preload("res://scripts/shop/shop_display.gd")
 const VIEW := Rect2(0,0,1280,720)
 var ui
@@ -20,6 +20,7 @@ func check(valid: bool, words: String) -> void:
 func fresh() -> void:
 	if is_instance_valid(ui): ui.free()
 	game = State.new()
+	preload("res://tests/helpers/story_start.gd").house(game)
 	ui = load("res://scenes/main.tscn").instantiate()
 	ui.game = game
 	ui.save_enabled = false

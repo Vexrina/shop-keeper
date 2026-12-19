@@ -83,7 +83,10 @@ func defeat_branch(state) -> void:
 	check(branch.alive_party().is_empty() and branch.own_expedition().is_empty(), "Defeated party and equipment stay lost after reload")
 
 func play(legacy: bool) -> void:
-	var state = State.new()
+	var state = State.new() if legacy else preload("res://scripts/campaign/campaign_state.gd").new()
+	if not legacy:
+		preload("res://tests/helpers/story_start.gd").house(state)
+		preload("res://tests/helpers/story_start.gd").install(state,"bellows")
 	if legacy:
 		var old: Dictionary = state.export_data()
 		old.version = 5
@@ -93,6 +96,7 @@ func play(legacy: bool) -> void:
 	for i in 45:
 		if state.gold >= 450 and state.reputation >= 12: break
 		if not commission(state): break
+	preload("res://tests/helpers/story_start.gd").prepare_license(state)
 	state.unlock_expeditions()
 	state.unlock_party()
 	for i in 3:
@@ -102,12 +106,12 @@ func play(legacy: bool) -> void:
 		state.equip(i, state.next_id-1)
 	check(state.alive_party().size() == 3, "Commissions finance three recruits")
 	if legacy: legacy_work(state)
-	if not supply(state, 0):
-		check(false, "Purchase job materials")
-		return
 	for i in 12:
 		if state.visitor.get("character_id", "") != "nim": break
 		if not commission(state): break
+	if not supply(state, 0):
+		check(false, "Purchase job materials")
+		return
 	state.depart(0, 0, 3, 3, 0, "gather", "river_track")
 	check(state.expeditions.size() == 1 and state.groups[0].trust == 0, "Independent party departs on the alternate road")
 	ui.game = state
@@ -123,6 +127,11 @@ func play(legacy: bool) -> void:
 	check(prepare != null, "Map offers ordinary expeditions")
 	if prepare == null: return
 	prepare.pressed.emit()
+	await process_frame
+	var ferry := button_named("Переправа")
+	check(ferry != null and button_named("Тропа по гряде") == null, "Ferry roads belong to the local map")
+	if ferry == null: return
+	ferry.pressed.emit()
 	await process_frame
 	var launch := button_named("Тропа по гряде")
 	if launch == null:
@@ -153,7 +162,7 @@ func play(legacy: bool) -> void:
 	title.pressed.emit()
 	await process_frame
 	var job := button_named("Поручить: Меч")
-	check(job != null, "Real forge offers learned sword to apprentice")
+	check(job != null, "Real forge offers learned sword to apprentice " + Apprentice.job_reason(state,0))
 	if job == null: return
 	job.pressed.emit()
 	key(KEY_ESCAPE)

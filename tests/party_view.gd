@@ -1,6 +1,6 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const Ledger = preload("res://scripts/campaign/ledger.gd")
 var game := State.new()
 var book

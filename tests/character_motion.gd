@@ -1,6 +1,6 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const World = preload("res://scripts/shop/walking_world.gd")
 const Board = preload("res://scripts/battle/tactical_board.gd")
 const Motion = preload("res://scripts/common/character_motion.gd")

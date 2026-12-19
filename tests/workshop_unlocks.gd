@@ -22,10 +22,11 @@ func find_button(node: Node, prefix: String) -> Button:
 		if found: return found
 	return null
 
-func manual_craft(ui, kind: int, reinforced: bool = false) -> void:
+func manual_craft(ui, kind: int, reinforced: bool = false, quality := 0) -> void:
 	ui.navigate_room("bench")
 	var bench = ui.bench
 	Craft.click(bench,bench.recipe_rect(kind).get_center())
+	Craft.click(bench,bench.quality_rect(quality).get_center())
 	if reinforced: Craft.click(bench,bench.processing_rect(1).get_center())
 	Craft.assemble(bench)
 	Craft.finish_work(bench)
@@ -44,16 +45,14 @@ func run() -> void:
 	var start_gold: int = state.gold
 	state.craft(3,0)
 	check(state.items.is_empty() and state.gold == start_gold,"Locked shield cannot be crafted directly")
-	for i in 3:
-		var kind: int = int(state.orders[0].kind)
-		state.craft(kind,0)
-		state.sell(state.next_id-1,true)
+	preload("res://tests/helpers/story_start.gd").prepare_armor(state)
+	var level: int = state.level
 	check(state.craft_reputation >= 3 and state.orders_completed == 3,"Three varied orders build craft and trading history")
 	check(state.workstation_reason("armor") == "","Starting orders finance and unlock the first new station")
 	var before: int = state.gold
 	state.unlock_workstation("armor")
 	check(state.workstations.armor and state.recipe_available(3) and state.gold == before-90,"Armor station unlocks independently of quality")
-	check(state.level == 1,"Station does not grant quality levels")
+	check(state.level == level,"Station does not grant quality levels")
 	check(int(state.orders[0].kind) == 3,"The unlocked shield introduces an achievable new order")
 	MarketVisit.stock(state,"iron",3)
 	MarketVisit.stock(state,"wood",2)
@@ -77,6 +76,7 @@ func run() -> void:
 	var ui = load("res://scenes/main.tscn").instantiate()
 	ui.save_enabled = false
 	ui.game = State.new()
+	preload("res://tests/helpers/story_start.gd").house(ui.game)
 	root.add_child(ui)
 	ui.navigate_room("bench")
 	await process_frame
@@ -90,9 +90,10 @@ func run() -> void:
 	await process_frame
 	ui.game = draft_copy
 	ui.refresh()
-	check(ui.bench.placed[0] and ui.bench.stage == "assembly","Loaded manual draft restores the placed component")
+	check(ui.bench.kind == 1 and ui.bench.placed[0] and ui.bench.stage == "forge","Loaded axe draft restores the placed head")
 	# A fresh player completes the whole opening through real controls, without grants.
 	ui.game = State.new()
+	preload("res://tests/helpers/story_start.gd").house(ui.game)
 	ui.bench.queue_free()
 	ui.bench = null
 	await process_frame
@@ -100,7 +101,11 @@ func run() -> void:
 	ui.trigger("customer")
 	await capture("customer")
 	for i in 3:
-		manual_craft(ui,int(ui.game.orders[0].kind))
+		if i == 1:
+			preload("res://tests/helpers/story_start.gd").install(ui.game,"bellows")
+			ui.trigger("upgrade")
+			find_button(ui,"Улучшить мастерскую").pressed.emit()
+		manual_craft(ui,int(ui.game.orders[0].kind),false,1 if i == 1 else 0)
 		ui.navigate_room("shop")
 		ui.trigger("orders")
 		var deliver := find_button(ui,"Передать ")

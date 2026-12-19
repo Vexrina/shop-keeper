@@ -253,7 +253,7 @@ func refresh() -> void:
 	camera_tips.visible = show_camera_help
 	chart.show_turn(battle,Rules.forecast(battle),Rules.actions(battle))
 	rounds.text = ("ТРЕНИРОВКА    /    " if practice else "")+"РАУНД  %d" % battle.round
-	objective.text = "Одолейте дозор"
+	objective.text = "Одолейте пауков" if battle.units.back().name == Rules.SPIDER else "Одолейте дозор"
 	if Rules.is_last_ferry(battle):
 		rounds.text = "ПОСЛЕДНИЙ РЕЙС    /    " + rounds.text
 		var order := "Прикройте посадку"

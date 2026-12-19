@@ -1,6 +1,6 @@
 extends SceneTree
 ## Acceptance for one continuous courtyard/shop level, with a physical doorway.
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const World = preload("res://scripts/shop/walking_world.gd")
 const Models = preload("res://scripts/common/model_stage.gd")
 const SAVE = "user://courtyard_smoke.json"

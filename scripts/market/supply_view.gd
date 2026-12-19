@@ -41,6 +41,7 @@ func present(host) -> void:
 	resized.connect(_fit)
 	_fit()
 	stage.hour = game.hours%24
+	if ui.supply_selection in game.Workshop.FITTINGS: stage.fittings = game.Workshop.FITTINGS.keys()
 	add_child(stage)
 	var picture := TextureRect.new()
 	picture.texture = stage.get_texture()
@@ -55,6 +56,10 @@ func present(host) -> void:
 	_header()
 	if stage.closed:
 		_closed_market()
+		return
+	if not stage.fittings.is_empty():
+		for id in stage.fittings: _target(id,game.Workshop.FITTINGS[id].name)
+		_select(ui.supply_selection)
 		return
 	for id in Stage.NEIGHBORS:
 		_target(id,Supply.REQUESTS[id].who)
@@ -101,9 +106,12 @@ func _header() -> void:
 		coin.draw_circle(at,8,Color("b76f29"),true,-1,true)
 		coin.draw_colored_polygon(PackedVector2Array([at+Vector2.UP*6,at+Vector2.RIGHT*4,at+Vector2.DOWN*6,at+Vector2.LEFT*4]),Color("ffeaad")))
 	_text("%d золота" % game.gold,BRASS,19,heading).size_flags_horizontal = SIZE_EXPAND_FILL
-	if not stage.closed and game.party_unlocked and game.phase in [1,2]:
+	if not stage.closed:
+		if stage.fittings.is_empty(): _button("Оснащение",ui.visit_stall.bind(game.Workshop.FITTINGS.keys().front()),"",heading)
+		else: _button("К товарам",ui.visit_stall.bind("iron"),"",heading)
+	if stage.fittings.is_empty() and not stage.closed and game.party_unlocked and game.phase in [1,2]:
 		_button("Гонец спасён  ✓" if game.personal_done else "Просьба мэра",_mayor,"",heading)
-	if not stage.closed and game.phase == 2: _button("Снабдить фронт",_front,"",heading)
+	if stage.fittings.is_empty() and not stage.closed and game.phase == 2: _button("Снабдить фронт",_front,"",heading)
 	_button("Карта",ui.open_ledger.bind(5),"",heading)
 	_button("Закрыть  ×",ui.close_modal,"",heading)
 
@@ -173,7 +181,7 @@ func _draw_target(tag: Button, id: String) -> void:
 			tag.draw_polyline(shape,fill,1.8,true)
 			tag.draw_string(font,point+Vector2(-13,6),"✓" if done else "!",HORIZONTAL_ALIGNMENT_CENTER,26,17,fill)
 			return
-	else:
+	elif id not in stage.fittings:
 		text += "  ·  %d" % game.get(id)
 	var width := ceilf(font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x)+26
 	var box := Rect2(roundf((tag.size.x-width)/2),3 if person else 213,width,34)
@@ -267,7 +275,22 @@ func _select(id: String) -> void:
 			tags.hide()
 			stage.move.finished.connect(tags.show)
 		for tag in tags.get_children(): tag.queue_redraw()
-		_offer()
+		if id in stage.fittings: _fitting()
+		else: _offer()
+
+func _fitting() -> void:
+	var part: Dictionary = game.Workshop.FITTINGS[focus]
+	_text(part.name,BRASS,24)
+	_text("Откроется рецепт · " + part.product,Palette.IVORY,18)
+	if game.workstations[focus]:
+		_text("Уже установлено",Palette.SAGE)
+	elif focus in game.crates:
+		_button("Найти ящик во дворе",ui.find_crate.bind(focus))
+	else:
+		_text("Ящик доставят во двор",Palette.SAGE)
+		_text("Установка %s · %d ч" % [part.place,part.hours],Palette.IVORY,15)
+		var reason: String = game.Workshop.buy_reason(game,focus)
+		_button("Купить · %d зол." % part.cost,ui.buy_fitting.bind(focus),reason,actions,true)
 
 func _request() -> void:
 	heading.hide()

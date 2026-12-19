@@ -44,12 +44,17 @@ static func selection_reason(game, roster_ids: Array) -> String:
 static func reason(game, zone_index: int, group_index: int, rations: int, drinks: int, meds: int, purpose: String,
 		road_id: String = "", roster_ids: Array = [], question: String = "", entry: String = "pier") -> String:
 	if not game.can_act(): return game.blocked_reason()
-	if game.phase == 0: return "Нужна лицензия гильдии: известность 4 и 40 золота."
+	if game.phase == 0: return "Нужна лицензия гильдии. Загляните в письма и поручения."
 	if game.phase >= 3: return "Дальние походы сейчас закрыты."
 	if zone_index < 0 or zone_index >= game.ZONES.size(): return "Неизвестный маршрут."
 	if group_index < -1 or group_index >= game.groups.size(): return "Неизвестная группа."
 	var crossing := purpose in [Recon.SCOUT, Recon.RESCUE]
-	if crossing:
+	if purpose == "delivery":
+		var reason: String = game.Story.delivery_reason(game,zone_index,group_index,rations,drinks,meds)
+		if not reason.is_empty(): return reason
+		if road_id != "": return "Дорога недоступна."
+	elif game.story.step in ["dispatch","voyage","home"]: return "Сначала завершите рейс в Тилис."
+	elif crossing:
 		var blocked := Recon.route_reason(game, purpose, zone_index, road_id, question, entry)
 		if not blocked.is_empty(): return blocked
 	elif purpose not in ["gather", "personal", "defend", "reclaim"]: return "Неизвестная цель."

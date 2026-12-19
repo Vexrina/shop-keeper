@@ -220,9 +220,7 @@ func invalid_saves() -> void:
 	check(Captains.valid_save(game), "Fallen captain retains command snapshot until return")
 
 func craft(game, kind: int) -> void:
-	for key in ["iron", "wood"]:
-		if game.get(key) < State.RECIPES[kind][key]: game.buy(key)
-	game.craft(kind, 0)
+	preload("res://tests/helpers/story_start.gd").craft(game,kind)
 
 func commission(game) -> void:
 	var count: int = game.orders_completed
@@ -232,9 +230,10 @@ func commission(game) -> void:
 
 func from_zero() -> void:
 	var game = State.new()
-	for i in 3: commission(game)
+	preload("res://tests/helpers/story_start.gd").prepare_armor(game)
 	game.unlock_workstation("armor")
 	commission(game)
+	preload("res://tests/helpers/story_start.gd").prepare_license(game)
 	game.unlock_expeditions()
 	for i in 12:
 		if game.gold >= 520 and game.reputation >= 10: break

@@ -138,15 +138,20 @@ func opening() -> void:
 	if DisplayServer.get_name() != "headless":
 		for i in 12: await process_frame
 	show_game(State.new())
+	preload("res://tests/helpers/story_start.gd").house(game)
 	ui.trigger("customer")
 	check(not find_button("Люди у переправы"),"First visit waits for shield recipe")
 	for i in 3:
-		game.craft(game.orders[0].kind,0)
+		if i == 1:
+			preload("res://tests/helpers/story_start.gd").install(game,"bellows")
+			game.upgrade()
+		game.craft(game.orders[0].kind,1 if i == 1 else 0)
 		ui.trigger("orders")
 		await click("Передать ")
 	ui.trigger("upgrade")
 	await click("Установить бронный верстак")
 	check(game.recipe_available(3) and game.orders_completed == 3,"Ordinary orders unlocked the station")
+	stock(6,5)
 	reload_game()
 	ui.trigger("customer")
 	check(ui.world_view.get_camera_3d() == ui.world_view.studio_camera,"Counter camera is active")
@@ -202,6 +207,7 @@ func opening() -> void:
 		stock(3,3)
 		game.craft(game.orders[0].kind,0)
 		game.sell(game.next_id - 1,true)
+	preload("res://tests/helpers/story_start.gd").prepare_license(game)
 	ui.trigger("journal")
 	await click("Получить лицензию")
 	await click("Открыть свой отряд")
@@ -397,6 +403,8 @@ func rescue(early: bool) -> void:
 	ui.trigger("map")
 	await process_frame
 	check_outcome(contract.result)
+	ui.find_child("ExpeditionMap",true,false).region.buttons.crossing.pressed.emit()
+	await process_frame
 	var maps: Array = ui.find_children("*","Control",true,false).filter(func(node): return node.get_script() == MapView)
 	check(maps.size() == 1 and maps[0].landing_status() == "Настил починен","Map marks the repaired landing")
 	if early: await capture("11_map_repaired")
@@ -416,6 +424,7 @@ func siege_memory() -> void:
 		elif game.expeditions.is_empty(): break
 		else: game.wait_hours(1)
 	check(game.personal_done and game.completed >= 2,"Courier mission after repairs")
+	preload("res://tests/helpers/story_routes.gd").finish_journeys(game)
 	game.start_war()
 	for i in 10:
 		if game.phase != 2: break
@@ -533,9 +542,10 @@ func automatic_rescue() -> void:
 	if game.expeditions.is_empty(): return
 	check(game.expeditions[0].order.mode == "auto" and game.expeditions[0].order.retreat == "hold","Automatic order preserved")
 	var start: int = game.hours
+	var level: int = game.level
 	ui.trigger("upgrade")
 	await click("Улучшить мастерскую")
-	check(ui.modal == "upgrade" and game.hours == start + 6 and game.level == 2 and game.work.is_empty(),"Autobattle did not interrupt the upgrade")
+	check(ui.modal == "upgrade" and game.hours == start + 6 and game.level == level + 1 and game.work.is_empty(),"Autobattle did not interrupt the upgrade")
 	check(game.crossing.contract.stage == "returned" and not game.has_event() and game.applied_results.size() == 1,"Automatic mission returned once")
 	if game.crossing.contract.stage != "returned": return
 	reload_game()

@@ -2,6 +2,10 @@ extends "res://scripts/shop/shop_world.gd"
 ## First-person shop. Rendering assets and campaign rules remain shared.
 const Player = preload("res://scripts/players/player_controller.gd")
 const Motion = preload("res://scripts/common/character_motion.gd")
+const StoryProps = preload("res://scripts/shop/story_props.gd")
+const Models = preload("res://scripts/shop/workshop_models.gd")
+const HouseStage = preload("res://scripts/shop/house_stage.gd")
+const Prologue = preload("res://scripts/campaign/prologue.gd")
 const LABELS = {"bakery":"Купить еду", "ironworks":"Купить железо", "timberyard":"Купить древесину", "staff_bench":"Стол чар · посохи", "bench":"Оружейный верстак · мечи и топоры", "armor_bench":"Бронный верстак", "inventory":"Склад изделий", "upgrade":"Мастерство кузнеца · K", "party":"Люди и снаряжение", "shop":"В торговый зал", "workshop":"В мастерскую", "orders":"Доска заказов", "customer":"Поговорить с посетителем", "city":"Поставки и городские дела", "map":"Карта походов", "journal":"Письма и поручения", "wait":"Отдохнуть 6 часов"}
 var player: CharacterBody3D
 var studio_camera: Camera3D
@@ -15,9 +19,12 @@ var arrival: Tween
 var resident_id := ""
 var room_targets: Array[Dictionary] = []
 var basic_targets: Array[Dictionary] = []
+var story_signature := ""
 const REACH: float = 2.4
 const STAFF_TABLE := Vector3(-1.85,0.9,-0.83)
-const FORGE := Vector3(-5.8,1.05,-2.9)
+const FITTING_SPOTS := {"staff":Vector3(-1.85,0,-0.83),"bellows":Vector3(-4.52,0,-2.83)}
+var equipment_signature := ""
+const FORGE := HouseStage.FIRE
 
 func _ready() -> void:
 	super._ready()
@@ -57,6 +64,8 @@ func show_location(value: String, game) -> void:
 		location = "workshop" # One persistent courtyard/shop world; aliases are UI compatibility only.
 		resident = null
 		resident_signature = ""
+		story_signature = ""
+		equipment_signature = ""
 		prepare_walk_room()
 		if room_positions.has("workshop"):
 			var saved: Dictionary = room_positions.workshop
@@ -64,10 +73,15 @@ func show_location(value: String, game) -> void:
 			player.eye.rotation.x = float(saved.pitch)
 		else: player.spawn(Vector3(-1.6,0.12,2.8),0.65)
 	preload("res://scripts/npc/apprentice_actor.gd").sync(room,game)
+	update_fittings(game)
+	update_story(game)
 	for point in room_targets:
+		if point.id == "bench": point.name = LABELS.bench if game.recipe_available(0) else "Оружейный верстак · топоры"
 		if point.id in ["ironworks","timberyard","bakery","city"]:
 			point.name = game.Supply.closed_text() if game.Supply.until_open(game.hours) else LABELS[point.id]
 	view_mode = value
+	var fittings := room.get_node_or_null("StoryProps/Workshop") as Node3D
+	if fittings: fittings.visible = is_walking()
 	if is_walking():
 		camera = player.camera
 	else:
@@ -123,6 +137,80 @@ func show_location(value: String, game) -> void:
 		body.add_child(collision)
 		resident.add_child(body)
 
+func house_target(game) -> Dictionary:
+	if game.phase != 0 or game.story.step != "house": return {}
+	var index := int(game.story.prologue.setup)
+	if index >= Prologue.SETUP.size(): return {}
+	return {"id":Prologue.SETUP[index],"name":Prologue.TASKS[index],"position":HouseStage.POSITIONS[index]}
+
+func face_house_target(game) -> void:
+	var target := house_target(game)
+	if not target.is_empty(): face_point(target.position)
+
+func face_point(at: Vector3) -> void:
+	var offset: Vector3 = at - player.camera.global_position
+	player.rotation.y = atan2(-offset.x,-offset.z)
+	player.eye.rotation = Vector3(clampf(atan2(offset.y,Vector2(offset.x,offset.z).length()),-Player.PITCH_LIMIT,Player.PITCH_LIMIT),0,0)
+
+func update_story(game) -> void:
+	var scene: Dictionary = game.story_scene()
+	var title := str(scene.get("title",""))
+	var boards := str(game.story.get("boards",""))
+	var mark := str(game.story.get("mark",""))
+	var legacy: bool = game.story.step == "legacy"
+	var unclaimed: bool = game.story.journeys.parcel
+	var target := house_target(game)
+	var progress: Dictionary = game.story.get("prologue",{})
+	var setup := int(progress.setup) if not target.is_empty() else Prologue.SETUP.size()
+	var invest := str(progress.get("invest",""))
+	var neighbors := int(progress.get("neighbors",0))
+	var pupil: bool = progress.get("nim","") == "teach"
+	var rain: bool = game.story.step == "rain"
+	var signature := JSON.stringify([title,boards,mark,legacy,unclaimed,setup,invest,neighbors,pupil,rain])
+	if signature == story_signature: return
+	story_signature = signature
+	for light in stage_root.get_children():
+		if light is DirectionalLight3D:
+			if not light.has_meta("clear_energy"): light.set_meta("clear_energy",light.light_energy)
+			light.light_energy = float(light.get_meta("clear_energy")) * (0.25 if rain else 1.0)
+		elif light is WorldEnvironment:
+			light.environment.ambient_light_color = Color("849ab9") if rain else Color("e8e1cf")
+			light.environment.background_energy_multiplier = 0.28 if rain else 1.0
+	var props := room.get_node_or_null("StoryProps")
+	if props:
+		room.remove_child(props)
+		props.queue_free()
+	room_targets = room_targets.filter(func(point): return point.id != "story" and point.id not in Prologue.SETUP)
+	if not target.is_empty():
+		room_targets.push_front(target)
+	elif not title.is_empty():
+		room_targets.append({"id":"story","name":title,"position":StoryProps.NOTICE})
+	basic_targets = room_targets.filter(func(point): return point.id != "armor_bench")
+	room.get_node("Embers").visible = target.is_empty()
+	for coal in room.find_children("Courtyard*forge*coal*","MeshInstance3D",true,false):
+		coal.visible = target.is_empty()
+	if legacy: return
+	var yard := MeshInstance3D.new()
+	yard.name = "StoryProps"
+	yard.mesh = StoryProps.new().yard(boards,mark,not scene.is_empty() and target.is_empty(),unclaimed,invest)
+	room.add_child(yard)
+	var fittings := MeshInstance3D.new()
+	fittings.name = "Workshop"
+	fittings.mesh = HouseStage.new().furnish(setup,invest,neighbors,pupil)
+	yard.add_child(fittings)
+	if not target.is_empty(): HouseStage.new().highlight(fittings,target.position)
+	if rain: HouseStage.rain(yard)
+	if boards != "roof" and invest != "roof":
+		var drop := MeshInstance3D.new()
+		var water := StoryProps.new()
+		water.oval(Vector3.ZERO,Vector3(0.021,0.051,0.021),Color("94e5ff"))
+		drop.mesh = water.bake()
+		yard.add_child(drop)
+		var drip := drop.create_tween().set_loops()
+		var fall := drip.tween_property(drop,"position",StoryProps.BUCKET+Vector3.UP*0.36,0.73)
+		fall.from(StoryProps.BUCKET+Vector3.UP*2.99).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		drip.tween_interval(0.66)
+
 func focus_bench(kind: int) -> void:
 	var target: Vector3 = {2:STAFF_TABLE,3:Vector3(-6.5,0.9,-0.8)}.get(kind,Vector3(-4,0.9,-0.8))
 	studio_camera.projection = Camera3D.PROJECTION_PERSPECTIVE
@@ -169,20 +257,6 @@ func set_route_position(progress: float, actor: Node3D, entering: bool) -> void:
 	actor.rotation.y = atan2(direction.x,direction.z)
 	actor.set_meta("route_progress",progress)
 
-func add_box(label: String, at: Vector3, dimensions: Vector3, color: Color) -> MeshInstance3D:
-	var node := MeshInstance3D.new()
-	node.name = label
-	var mesh := BoxMesh.new()
-	mesh.size = dimensions
-	node.mesh = mesh
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = 0.85
-	node.material_override = material
-	node.position = at
-	room.add_child(node)
-	return node
-
 func add_anchor(id: String, at: Vector3) -> void:
 	var old: Node3D = room.find_child("Hotspot_"+id,true,false) as Node3D
 	if old:
@@ -193,42 +267,55 @@ func add_anchor(id: String, at: Vector3) -> void:
 	node.position = at
 	room.add_child(node)
 
-func station_light(at: Vector3, color: Color, power: float) -> void:
+func station_light(at: Vector3, color: Color, power: float) -> OmniLight3D:
 	var light := OmniLight3D.new()
 	light.position = at
 	light.light_color = color
 	light.light_energy = power
 	light.omni_range = 1.65
 	room.add_child(light)
+	return light
 
-func staff_table() -> void:
-	add_anchor("staff_bench",STAFF_TABLE+Vector3.UP*0.25)
-	add_box("RuneTable",STAFF_TABLE,Vector3(1.42,0.12,0.94),Color("563b30"))
-	for x in [-0.59,0.59]:
-		for z in [-0.33,0.33]:
-			add_box("Leg",STAFF_TABLE+Vector3(x,-0.45,z),Vector3(0.11,0.90,0.11),Color("382d26"))
-	add_box("Cloth",STAFF_TABLE+Vector3(0,0.067,0),Vector3(0.80,0.02,0.96),Color("214061"))
-	add_box("Runner",STAFF_TABLE+Vector3(0,-0.14,0.475),Vector3(0.80,0.45,0.025),Color("214061"))
-	for x in [-0.36,0.36]:
-		add_box("Gold",STAFF_TABLE+Vector3(x,-0.14,0.492),Vector3(0.026,0.45,0.01),Color("dcaa44"))
-	for i in 12:
-		var angle := TAU*i/12
-		var mark := add_box("Rune",STAFF_TABLE+Vector3(sin(angle)*0.3,0.08,cos(angle)*0.3),Vector3(0.08,0.01,0.025),Color("55e4d3"))
-		mark.rotation.y = angle
-	for i in [-1,0,1]:
-		var center := STAFF_TABLE+Vector3(i*0.5,0.30-0.09*abs(i),-0.06)
-		var crystal := add_box("Crystal",center,Vector3.ONE*(0.19 if i == 0 else 0.1),Color("55e4d3"))
-		crystal.rotation_degrees = Vector3(38,18,45)
-		crystal.material_override.emission_enabled = true
-		crystal.material_override.emission = Color("38bdc8")
-	station_light(STAFF_TABLE+Vector3.UP*0.47,Color("3cddea"),1.15)
+func fitting_point(id: String) -> Vector3:
+	return FITTING_SPOTS[id]+Vector3.UP*0.49
+
+func update_fittings(game) -> void:
+	var signature := JSON.stringify([game.workstations,game.crates,game.story.step == "house" and game.phase == 0])
+	if signature == equipment_signature: return
+	equipment_signature = signature
+	var old := room.get_node_or_null("Fittings")
+	if old:
+		room.remove_child(old)
+		old.queue_free()
+	var fittings := Node3D.new()
+	fittings.name = "Fittings"
+	room.add_child(fittings)
+	room_targets = room_targets.filter(func(point): return not point.id.begins_with("install_") and point.id != "staff_bench")
+	for id in FITTING_SPOTS:
+		var packed: bool = id in game.crates
+		if not packed and not game.workstations[id]: continue
+		var model := MeshInstance3D.new()
+		model.name = "Crate_"+id if packed else ("RuneTable" if id == "staff" else "Bellows")
+		model.position = FITTING_SPOTS[id]
+		model.mesh = Models.new().build("crate" if packed else id)
+		fittings.add_child(model)
+		add_mesh_collisions(model)
+		if packed:
+			if not house_target(game).is_empty(): continue
+			var part: Dictionary = game.Workshop.FITTINGS[id]
+			room_targets.push_front({"id":"install_"+id,"name":"%s · установить за %d ч" % [part.name,part.hours],"position":fitting_point(id)})
+			HouseStage.new().highlight(fittings,fitting_point(id)+Vector3.UP*0.11)
+		elif id == "staff":
+			room_targets.append({"id":"staff_bench","name":LABELS.staff_bench,"position":STAFF_TABLE+Vector3.UP*0.25})
+			station_light(STAFF_TABLE+Vector3.UP*0.47,Color("3cddea"),1.15).reparent(fittings)
+	basic_targets = room_targets.filter(func(point): return point.id != "armor_bench")
 
 func forge_fire() -> void:
-	station_light(FORGE+Vector3(0,0,0.19),Color("ff7422"),1.1)
 	var embers := Node3D.new()
 	embers.name = "Embers"
 	room.add_child(embers)
 	embers.position = FORGE+Vector3(0,-0.13,-0.09)
+	station_light(FORGE+Vector3(0,0,0.19),Color("ff7422"),1.1).reparent(embers)
 	for i in 11:
 		var flame := MeshInstance3D.new()
 		var cone := CylinderMesh.new()
@@ -250,7 +337,6 @@ func forge_fire() -> void:
 		pulse.tween_property(flame,"scale:y",1.0,0.22-i*0.009)
 
 func prepare_walk_room() -> void:
-	staff_table()
 	forge_fire()
 	add_anchor("customer",VISITOR_ROUTE.back() + Vector3.UP*1.45)
 	# One imported level contains the yard, grounded doorway and indoor sales area.
@@ -276,7 +362,6 @@ func prepare_walk_room() -> void:
 	for node in room.find_children("Hotspot_*","Node3D",true,false):
 		var id := str(node.name).trim_prefix("Hotspot_")
 		room_targets.append({"id":id,"name":LABELS.get(id,id),"position":node.global_position})
-	basic_targets = room_targets.filter(func(point): return point.id != "armor_bench")
 
 func add_mesh_collisions(node: Node) -> void:
 	if str(node.name) in ["TabletopMap","Embers"]: return
@@ -309,6 +394,7 @@ func aimed_interaction(game) -> Dictionary:
 		var query := PhysicsRayQueryParameters3D.create(origin,point.position,1,[player.get_rid()])
 		var hit: Dictionary = player.get_world_3d().direct_space_state.intersect_ray(query)
 		if not hit.is_empty() and hit.position.distance_to(point.position) > 0.75: continue
+		if (point.id in Prologue.SETUP or point.id.begins_with("install_")) and facing > 0.985: return point
 		best = point
 		score = facing
 	return best

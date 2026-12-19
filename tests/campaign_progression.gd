@@ -63,7 +63,7 @@ func test_campaign(legacy_version: int = 0) -> void:
 	# No assignments to economic/progression fields in this end-to-end path.
 	var state = State.new()
 	if legacy_version > 0:
-		var legacy: Dictionary = state.export_data()
+		var legacy: Dictionary = preload("res://tests/helpers/equipped_workshop.gd").new().export_data()
 		legacy.version = legacy_version
 		for person in legacy.characters.values():
 			for key in ["class_id","equipment","personal_inventory"]: person.erase(key)
@@ -72,12 +72,14 @@ func test_campaign(legacy_version: int = 0) -> void:
 		var imported = State.new()
 		check(imported.import_data(JSON.parse_string(JSON.stringify(legacy))), "Legacy starting campaign imports before unassisted playthrough")
 		state = imported
-	for i in 3: check(commission(state), "A different starting commission completes")
+	preload("res://tests/helpers/story_start.gd").prepare_armor(state)
+	check(state.orders_completed == 3,"Three opening commissions")
 	check(state.workstation_reason("armor") == "", "Three starting commissions meet armor prerequisites")
 	state.unlock_workstation("armor")
 	state = reload_disk(state)
 	check(state.workstations.armor and state.recipe_available(3), "Armor survives first milestone reload")
 	check(int(state.orders[0].kind) == 3 and commission(state), "First shield commission is achievable")
+	preload("res://tests/helpers/story_start.gd").prepare_license(state)
 	state.unlock_expeditions()
 	check(state.phase == 1, "Workshop progression still finances guild license")
 	state.depart(0, 0)
@@ -101,6 +103,7 @@ func test_campaign(legacy_version: int = 0) -> void:
 	finish_trips(state)
 	check(state.personal_done and state.completed >= 2, "Personal mission remains completable after workshop expansion")
 	earn(state, 12)
+	preload("res://tests/helpers/story_routes.gd").finish_journeys(state)
 	state.start_war()
 	state = reload_disk(state)
 	check(state.phase == 2 and state.personal_done, "War milestone reload retains peaceful progression")
@@ -117,7 +120,7 @@ func test_campaign(legacy_version: int = 0) -> void:
 
 func interruption_fixture():
 	# Grants are confined to isolated interruption/migration fixtures.
-	var state = State.new()
+	var state = preload("res://tests/helpers/equipped_workshop.gd").new()
 	state.phase = 1
 	state.gold = 500
 	state.reputation = 8

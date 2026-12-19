@@ -1,6 +1,6 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const Returns = State.Returns
 const Materials = State.Materials
 const SAVE := "user://workshop_materials_test.json"

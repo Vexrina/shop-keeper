@@ -37,7 +37,8 @@ func craft(game, kind: int, processing := "standard") -> void:
 
 func prepare():
 	var game = State.new()
-	for i in 16:
+	preload("res://tests/helpers/story_start.gd").prepare_armor(game)
+	for i in range(3,16):
 		if i >= 4 and game.gold >= 360 and game.iron >= 5 and game.wood >= 4: break
 		if i == 3: game.unlock_workstation("armor")
 		craft(game,game.orders[0].kind)
@@ -45,6 +46,7 @@ func prepare():
 		if i >= 4 and game.gold >= 360:
 			MarketVisit.stock(game,"wood",4)
 			MarketVisit.stock(game,"iron",5)
+	preload("res://tests/helpers/story_start.gd").prepare_license(game)
 	game.unlock_expeditions()
 	game.unlock_party()
 	for i in 3: game.recruit(i)
@@ -242,6 +244,7 @@ func siege(game) -> void:
 		if game.reputation >= 12: break
 		craft(game,game.orders[0].kind)
 		game.sell(game.next_id - 1,true)
+	preload("res://tests/helpers/story_routes.gd").finish_journeys(game)
 	game.start_war()
 	check(game.phase == 2, "War begins after crossing")
 	for i in 7:

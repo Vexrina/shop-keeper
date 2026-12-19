@@ -3,6 +3,8 @@ extends SceneTree
 const State = preload("res://scripts/campaign/campaign_state.gd")
 const Region = preload("res://scripts/expeditions/region_slice.gd")
 const Recon = preload("res://scripts/crossing/crossing_recon.gd")
+const Ledger = preload("res://scripts/campaign/ledger.gd")
+const Atlas = preload("res://scripts/expeditions/azgaar_region.gd")
 const MEDIUM := Vector2(690,360)
 const LARGE := Vector2(770,420)
 const SMALL := Vector2(640,138)
@@ -45,16 +47,71 @@ func show_map(stage := "") -> void:
 			check(not marker.intersects(landmark),stage+" party covers landmark %s %s" % [marker,landmark])
 	if stage.is_empty() or not render: return
 	RenderingServer.force_draw(false)
-	var picture := root.get_texture().get_image().get_region(Rect2i(view.position,view.size))
+	var picture := root.get_texture().get_image().get_region(Rect2i(view.global_position,view.size))
 	var path := "user://region_landscape_%s_%s.png" % [RenderingServer.get_current_rendering_method(),stage]
 	check(picture.get_size() == Vector2i(view.size) and picture.save_png(path) == OK,"capture "+stage)
 	print(ProjectSettings.globalize_path(path))
+
+func world_map() -> void:
+	var ledger := Ledger.new()
+	ledger.load_on_ready = false
+	ledger.save_enabled = false
+	ledger.embedded = true
+	ledger.game = game
+	ledger.page = 5
+	ledger.size = Vector2(1180,556)
+	ledger.position = Vector2(44,55)
+	background.add_child(ledger)
+	var map = ledger.get_node("ExpeditionMap")
+	view = map.region
+	await show_map("azgaar")
+	var dots: Dictionary = view.positions()
+	check(Atlas.KALAION == Vector2(1051.31,386.31) and Atlas.THYLIS == Vector2(1057.86,413.62),"Azgaar settlements 74 and 91")
+	check(dots.zone0.y < dots.shop.y and dots.zone2.y > dots.thylis.y and dots.crossing.x < dots.shop.x,"north up and ferry to the west")
+	check(Atlas.CROSSING in Atlas.GROTRELLA and Atlas.THYLIS in Atlas.PATHS.zone2,"river and pass use the source paths")
+	var courier := {"zone":0,"purpose":"delivery","step":0,"next_event":6,"returning":false}
+	check(view.trip_point(courier).is_equal_approx(dots.shop),"departure from Kalaion")
+	courier.next_event = 0
+	check(view.trip_point(courier).is_equal_approx(dots.thylis),"delivery to Thylis")
+	courier.returning = true
+	courier.return_left = 0
+	check(view.trip_point(courier).is_equal_approx(dots.shop),"delivery returns to the workshop")
+	view.buttons.crossing.pressed.emit()
+	map = ledger.get_node("ExpeditionMap")
+	check(map.region != view and map.region.visible and ledger.local_map,"zoom to ferry")
+	map.region.get_node("BackToDistrict").pressed.emit()
+	view = ledger.get_node("ExpeditionMap").region
+	check(not ledger.local_map and view.visible,"back to district")
+	view.buttons.zone1.pressed.emit()
+	check(not ledger.planning,"no planning before license")
+	game.phase = 1
+	for index in [1,2,0]:
+		view.buttons["zone%d"%index].pressed.emit()
+		map = ledger.get_node("ExpeditionMap")
+		view = map.region
+		check(ledger.selected_zone == index and ledger.planning and map.launch.visible,"open selected route %d"%index)
+		await show_map("route%d"%index)
+	view.buttons.crossing.pressed.emit()
+	map = ledger.get_node("ExpeditionMap")
+	view = map.region
+	var roads := 0
+	for choice in map.launch.find_children("*","Button",true,false):
+		if not choice.has_meta("road_id"): continue
+		roads += 1
+		choice.mouse_entered.emit()
+		check(view.selected_road == choice.get_meta("road_id"),"hover highlights the matching trail")
+		choice.mouse_exited.emit()
+	check(roads == 2 and view.selected_road == "","both trails are available on the ferry map")
+	await show_map("local")
+	ledger.free()
+	game = State.new()
 
 func run() -> void:
 	root.size = Vector2i(1280,720)
 	background.color = Color("192522")
 	background.size = Vector2(root.size)
 	root.add_child(background)
+	await world_map()
 	open_map({"known_places":["quarry"],"expeditions":[]},SMALL)
 	await show_map("compact")
 	check(view.landscape == null and view.landing_status() == "","legacy map without crossing data or viewport")

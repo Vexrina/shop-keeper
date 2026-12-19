@@ -3,6 +3,7 @@ extends SubViewport
 const Models = preload("res://scripts/common/model_stage.gd")
 const Motion = preload("res://scripts/common/character_motion.gd")
 const Square = preload("res://scripts/market/market_square.gd")
+const FittingModels = preload("res://scripts/shop/workshop_models.gd")
 const Goods = preload("res://scripts/market/market_goods.gd")
 const People = preload("res://scripts/market/market_people.gd")
 const Supply = preload("res://scripts/market/supply_rules.gd")
@@ -18,6 +19,7 @@ var lots := {}
 var rigs := {}
 var cloths := {}
 var necklace: MeshInstance3D
+var fittings := []
 var hour := 12
 var closed := false
 var focus := ""
@@ -165,6 +167,19 @@ func _goods() -> void:
 	cloth_tint.emission = Color("d68020")
 	cloth_tint.emission_energy_multiplier = 0.26
 	var shadow := _shadow()
+	if not fittings.is_empty():
+		for i in fittings.size():
+			var id: String = fittings[i]
+			var lot := Node3D.new()
+			lot.name = "Lot_"+id
+			lot.position = Vector3(0.06+(i-0.5)*0.92,TABLE+0.006,0.969)
+			add_child(lot)
+			var model := _mesh(lot,FittingModels.new().build(id),Vector3.ZERO)
+			model.scale = Vector3.ONE*0.49
+			model.rotation.y = -0.32 if i else 0.21
+			_mesh(lot,shadow,Vector3.UP*0.001).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			lots[id] = lot
+		return
 	for i in STALLS.size():
 		var id: String = STALLS[i]
 		var x := (i-2)*0.433+0.08
@@ -181,6 +196,7 @@ func target(id: String) -> Rect2:
 		var head := camera.unproject_position(actor.to_global(Vector3(0,1.93,0)))
 		return Rect2(roundf(head.x)-110,roundf(head.y)-42,220,425-roundf(head.y))
 	var middle := camera.unproject_position(lots[id].position)
+	if id in fittings: return Rect2(roundf(middle.x)-151,330,302,274)
 	return Rect2(roundf(middle.x)-83,397,166,255)
 
 func choose(id: String) -> void:

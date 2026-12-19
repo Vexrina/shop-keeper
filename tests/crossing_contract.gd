@@ -1,6 +1,6 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 const Crossing = preload("res://scripts/crossing/crossing_state.gd")
 const Contract = preload("res://scripts/crossing/crossing_contract.gd")
@@ -90,6 +90,7 @@ func test_visits() -> void:
 	MarketVisit.buy(game,"wood")
 	MarketVisit.buy(game,"iron")
 	game.sell(shield(game), true)
+	preload("res://tests/helpers/story_start.gd").prepare_license(game)
 	game.unlock_expeditions()
 	game.unlock_party()
 	game.recruit(1)
@@ -122,6 +123,7 @@ func ready_game(processing: String):
 	var game = State.new()
 	open_workshop(game)
 	game.upgrade()
+	preload("res://tests/helpers/story_start.gd").prepare_license(game)
 	game.unlock_expeditions()
 	MarketVisit.buy(game,"wood")
 	MarketVisit.buy(game,"iron")

@@ -1,6 +1,6 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const Board = preload("res://scripts/battle/tactical_board.gd")
 const Craft = preload("res://tests/craft_methods.gd")
 const SAVE := "user://workshop_shortcuts.json"
@@ -173,6 +173,7 @@ func mastery() -> void:
 
 func station() -> void:
 	var game := State.new()
+	preload("res://tests/helpers/story_start.gd").house(game)
 	game.craft(0,0)
 	game.craft(1,0)
 	game.sell(1,true)
@@ -193,6 +194,7 @@ func station() -> void:
 	await key(KEY_ESCAPE)
 	State.Apprentice.enqueue(game,0)
 	check(game.production.queue.size() == 1 and game.craft_reason(2,0).is_empty() and not game.craft_reason(0,0).is_empty(),"Nim can forge while master enchants")
+	game.story.step = "legacy"
 	game.phase = 1
 	game.reputation = 12
 	game.depart(0,0)
@@ -257,6 +259,7 @@ func run() -> void:
 	ui = load("res://scenes/main.tscn").instantiate()
 	ui.save_enabled = false
 	ui.game = State.new()
+	preload("res://tests/helpers/story_start.gd").house(ui.game)
 	root.add_child(ui)
 	await frames()
 	ui.input_paused = false

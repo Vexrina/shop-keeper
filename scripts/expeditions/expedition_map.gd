@@ -5,6 +5,7 @@ const Contract = State.Contract
 const Recon = State.Recon
 const Palette = preload("res://scripts/common/map_theme.gd")
 const CrossingPanel = preload("res://scripts/crossing/crossing_panel.gd")
+const WorldMap = preload("res://scripts/expeditions/world_map_view.gd")
 
 var ledger
 var game
@@ -12,7 +13,7 @@ var sidebar: VBoxContainer
 var summary: VBoxContainer
 var archive: VBoxContainer
 var launch: VBoxContainer
-var region: Control
+var region
 var tabs: HBoxContainer
 
 func populate(book) -> void:
@@ -26,7 +27,16 @@ func populate(book) -> void:
 	world.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	world.add_theme_constant_override("separation",14)
 	add_child(world)
-	region = State.Region.map_view(game)
+	if ledger.local_map:
+		region = State.Region.map_view(game)
+		var back: Button = ledger.button(region,"‹  Окрестности Калайона",_zoom)
+		back.name = "BackToDistrict"
+		back.position = Vector2(8,8)
+	else:
+		region = WorldMap.new(game)
+		region.zone_picked.connect(_plan)
+		region.local_requested.connect(_zoom)
+		region.story_requested.connect(func(): ledger.story_requested.emit())
 	region.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	world.add_child(region)
 	tabs = ledger.row(world)
@@ -86,6 +96,24 @@ func populate(book) -> void:
 	var show_launch: bool = launch.get_child_count() > 0 and ledger.planning and game.can_act()
 	select(launch if show_launch else summary)
 
+func _plan(index: int) -> void:
+	if game.phase not in [1,2] or not game.can_act():
+		select(summary)
+		return
+	ledger.selected_zone = index
+	ledger.planning = true
+	ledger.render()
+
+func _zoom() -> void:
+	ledger.local_map = not ledger.local_map
+	if ledger.local_map:
+		ledger.selected_zone = 0
+		ledger.selected_purpose = 0
+		ledger.planning = game.phase in [1,2] and game.can_act()
+	else:
+		ledger.planning = false
+	ledger.render()
+
 func _caravans() -> void:
 	var earliest := State.Supply.PERIOD
 	for resource in State.Supply.ARTELS:
@@ -119,6 +147,7 @@ func line(parent: Node, words: String, tint := Palette.IVORY, font_size := 17) -
 
 func select(box: VBoxContainer) -> void:
 	ledger.planning = box == launch
+	if not ledger.local_map: region.selected_zone = ledger.selected_zone if ledger.planning else -1
 	for pane in sidebar.get_children(): pane.visible = pane == box
 	sidebar.get_parent().scroll_vertical = 0
 	if box == archive and not archive.has_meta("loaded"):
@@ -218,3 +247,9 @@ func build_launch() -> void:
 	ledger.content = launch
 	ledger.expedition_setup()
 	ledger.content = summary
+	if not ledger.local_map: return
+	for button in launch.find_children("*","Button",true,false):
+		if not button.has_meta("road_id"): continue
+		var id: String = button.get_meta("road_id")
+		button.mouse_entered.connect(func(): region.selected_road = id)
+		button.mouse_exited.connect(func(): region.selected_road = "")

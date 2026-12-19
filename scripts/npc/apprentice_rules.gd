@@ -50,6 +50,7 @@ static func premium(state, item: Dictionary) -> int:
 static func specialization_reason(state) -> String:
 	if not state.can_act(): return state.blocked_reason()
 	if state.production.specialization == "blades": return "Звание уже получено."
+	if not state.recipe_available(0): return state.recipe_reason(0)
 	if state.craft_reputation < 2 or state.orders_completed < 1 or not state.craft_history.has("0:0"):
 		return "Для звания изготовьте обычный меч, освойте два рецепта или качества и сдайте один заказ."
 	return ""
@@ -63,7 +64,8 @@ static func specialize(state) -> String:
 static func job_reason(state, kind: int) -> String:
 	if not state.can_act(): return state.blocked_reason()
 	if state.production.specialization != "blades": return "Сначала получите звание."
-	if kind not in [0,1] or not state.recipe_available(kind) or not state.craft_history.has("%d:0" % kind): return "Изготовьте образец этого изделия обычного качества."
+	if not state.recipe_available(kind): return state.recipe_reason(kind)
+	if kind not in [0,1] or not state.craft_history.has("%d:0" % kind): return "Изготовьте образец этого изделия обычного качества."
 	if not busy(state, WORKER) and (not state.character_available(WORKER) or state.visitor.get("character_id","") == WORKER): return "Ним занят или недоступен."
 	if state.production.queue.size() >= MAX_QUEUE: return "Две работы уже назначены."
 	if weapon_started(state.manual_draft): return "На оружейном верстаке лежит начатая работа."

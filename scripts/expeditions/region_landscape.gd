@@ -17,7 +17,7 @@ const RIVER := [
 	Vector2(0.54,0.89),Vector2(0.36,0.82),Vector2(0.20,0.74),Vector2(0.11,0.79),Vector2(0,0.78)
 ]
 
-static var terrain_mesh: ArrayMesh
+static var terrain := {}
 var camera := Camera3D.new()
 var surface: SurfaceTool
 var stream := Curve2D.new()
@@ -33,6 +33,34 @@ func _init() -> void:
 	gui_disable_input = true
 
 func _ready() -> void:
+	_setup_camera()
+	_river_path()
+	if not terrain.has("crossing"):
+		rng.seed = 19231
+		_begin()
+		_table()
+		_valley()
+		_highlands()
+		_forest()
+		_groves()
+		_ferry()
+		terrain.crossing = _finish()
+	_display(terrain.crossing,"BorderDistrict")
+	_house("ironworks",Vector2(0.126,0.414),0.31,0.56)
+	_house("timberyard",Vector2(0.523,0.692),0.205,-0.51)
+	pieces.timberyard.hide()
+	for id in ["quarry","woodlot","repair","landing","broken","patrol","people"]:
+		_begin()
+		match id:
+			"quarry": _quarry()
+			"woodlot": _woodpile()
+			"repair","landing","broken": _landing(id)
+			"patrol": _patrol()
+			"people": _passengers()
+		_display(_finish(),id)
+		pieces[id].hide()
+
+func _setup_camera() -> void:
 	var gl := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	add_child(camera)
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -53,31 +81,6 @@ func _ready() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 33.0
 	sun.shadow_blur = 0.56
-	_river_path()
-	if not terrain_mesh:
-		rng.seed = 19231
-		_begin()
-		_table()
-		_valley()
-		_highlands()
-		_forest()
-		_groves()
-		_ferry()
-		terrain_mesh = _finish()
-	_display(terrain_mesh,"BorderDistrict")
-	_house("ironworks",Vector2(0.126,0.414),0.31,0.56)
-	_house("timberyard",Vector2(0.523,0.692),0.205,-0.51)
-	pieces.timberyard.hide()
-	for id in ["quarry","woodlot","repair","landing","broken","patrol","people"]:
-		_begin()
-		match id:
-			"quarry": _quarry()
-			"woodlot": _woodpile()
-			"repair","landing","broken": _landing(id)
-			"patrol": _patrol()
-			"people": _passengers()
-		_display(_finish(),id)
-		pieces[id].hide()
 
 func reveal(state: Dictionary) -> void:
 	if state == last_state: return
@@ -106,11 +109,11 @@ func _at(uv: Vector2, height: float) -> Vector3:
 	var xy := (uv-Vector2.ONE*0.5)*FRAME
 	return Vector3(xy.x,height,(xy.y+height*cos(ANGLE))/sin(ANGLE))
 
-func _river_path() -> void:
+func _river_path(path := RIVER) -> void:
 	stream.bake_interval = 0.1
-	for i in RIVER.size():
-		var tangent: Vector2 = (RIVER[mini(i+1,RIVER.size()-1)]-RIVER[maxi(0,i-1)])*FRAME/6
-		stream.add_point(RIVER[i]*FRAME,-tangent,tangent)
+	for i in path.size():
+		var tangent: Vector2 = (path[mini(i+1,path.size()-1)]-path[maxi(0,i-1)])*FRAME/6
+		stream.add_point(path[i]*FRAME,-tangent,tangent)
 
 func _bank(uv: Vector2) -> float:
 	var pos := uv*FRAME
@@ -172,7 +175,7 @@ func _table() -> void:
 			var nail := Vector3(x,0.06,z)
 			_beam(nail,nail+Vector3.UP*0.12,0.155,GOLD,8,0.6)
 
-func _valley() -> void:
+func _valley(glints := 97) -> void:
 	var previous := []
 	var previous_colors := []
 	for row in 49:
@@ -199,8 +202,8 @@ func _valley() -> void:
 			if row and col == 84: _bank_edge(previous[col],vertex)
 		previous = points
 		previous_colors = colors
-	for i in 97:
-		var at := stream.sample_baked(stream.get_baked_length()*(i+0.5)/97)/FRAME
+	for i in glints:
+		var at := stream.sample_baked(stream.get_baked_length()*(i+0.5)/glints)/FRAME
 		at += Vector2(rng.randf_range(-0.012,0.012),rng.randf_range(-0.019,0.019))
 		if at.y < 0.084 or at.x < 0.046 or at.y > 0.879: continue
 		var p := _at(at,WATER+0.026)

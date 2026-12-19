@@ -5,6 +5,7 @@ const LastFerry = CrossingBattle.LastFerry
 const Region = preload("res://scripts/expeditions/region_slice.gd")
 const Equipment = preload("res://scripts/common/equipment_catalog.gd")
 const RAIDERS := [{"id":"foe_8","cell":8,"name":"Налётчик"},{"id":"foe_53","cell":53,"name":"Налётчик"}]
+const SPIDER := "Пещерный паук"
 
 # Spaces are outside the field. The saved layout ID keeps old encounters playable.
 const PASS := "split_bank_v1"
@@ -102,6 +103,7 @@ static func start(snapshot: Dictionary) -> Dictionary:
 	if is_last_ferry(b): enemies = LastFerry.PATROL
 	for spawn in enemies:
 		var foe: Dictionary = spawn.duplicate()
+		if not rescue and snapshot.get("search") == "mine": foe.name = SPIDER
 		foe.merge({"class_id":"guard","hp":foe_health,"equipment_items":[],"enemy":true,"damage":2,"armor":0,"reach":1})
 		units.append(foe)
 	return b
@@ -492,7 +494,7 @@ static func valid(b: Dictionary, trip: Dictionary, characters: Dictionary, items
 	if trip.get("purpose") == CrossingBattle.PURPOSE:
 		return valid_rescue(b,trip,encounter,members)
 	if not valid_state(b,encounter,roster): return false
-	var initial := start({"encounter_id":encounter,"control":"player","members":members,"enemy":trip.event.get("enemy",9)})
+	var initial := start({"encounter_id":encounter,"control":"player","members":members,"enemy":trip.event.get("enemy",9),"search":trip.get("search","")})
 	if not b.has("layout"):
 		initial.units[-2].id = "foe_4"
 		initial.units[-1].id = "foe_24"

@@ -1,5 +1,5 @@
 extends SceneTree
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const MarketVisit = preload("res://tests/helpers/market_visit.gd")
 var failures: int = 0
 var checks: int = 0

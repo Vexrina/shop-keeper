@@ -1,6 +1,6 @@
 extends SceneTree
 
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const Crossing = preload("res://scripts/crossing/crossing_state.gd")
 const SAVE := "user://crossing_migration_test.json"
 var failures := 0

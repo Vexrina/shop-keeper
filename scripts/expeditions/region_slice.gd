@@ -73,4 +73,4 @@ static func event(expedition: Dictionary, base_enemy: int) -> Dictionary:
 		"body":"Впереди вооружённый дозор. Можно принять бой или отступить.", "enemy":base_enemy + int(info.enemy_bonus)}
 
 static func map_view(state) -> Control:
-	return preload("res://scripts/expeditions/region_map_view.gd").new(state)
+	return load("res://scripts/expeditions/region_map_view.gd").new(state)

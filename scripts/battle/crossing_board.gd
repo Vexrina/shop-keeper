@@ -4,6 +4,7 @@ const Rules = preload("res://scripts/battle/tactical_rules.gd")
 const Field = Rules.CrossingBattle
 const Models = preload("res://scripts/common/model_stage.gd")
 const Motion = preload("res://scripts/common/character_motion.gd")
+const Spider = preload("res://scripts/battle/spider_motion.gd")
 const Landscape = preload("res://scripts/battle/tactical_landscape.gd")
 const TRACKS := {
 	"son":Color("ffcf68"), "passenger_a":Color("78e8d9"), "passenger_b":Color("d9b5ff"),
@@ -345,6 +346,13 @@ func tint_cells() -> void:
 func create_actor(unit: Dictionary) -> Node3D:
 	var id: String = unit.id
 	var enemy: bool = unit.enemy
+	if enemy and unit.name == Rules.SPIDER:
+		var spider := Node3D.new()
+		spider.name = "Actor_"+id
+		spider.rotation.y = -1.17
+		pieces.add_child(spider)
+		Spider.new().bind(spider)
+		return spider
 	var traveller := TRACKS.has(id)
 	var person := {"id":SKINS.get(id,id)}
 	var gear: Array = unit.get("equipment_items",[])

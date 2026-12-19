@@ -1,6 +1,6 @@
 extends SceneTree
 const Craft = preload("res://tests/craft_methods.gd")
-const State = preload("res://scripts/campaign/campaign_state.gd")
+const State = preload("res://tests/helpers/equipped_workshop.gd")
 const Art = preload("res://scripts/common/character_art.gd")
 const Preview = preload("res://scripts/common/model_preview.gd")
 var failures: int = 0

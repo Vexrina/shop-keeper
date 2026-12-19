@@ -25,6 +25,7 @@ var scene: String = "workshop"
 var modal: String = ""
 var overview_return: String = ""
 var section: int = 0
+var planned_zone := 0
 var selected_contract_group: int = -1
 var prepare_expedition := false
 var roster_mode: String = "own"
@@ -36,7 +37,7 @@ var supply_selection := "iron"
 var focused_hero := -1
 var practice: Dictionary = {}
 var save_enabled: bool = true
-var message: String = "Утро в новой мастерской. Осмотритесь и подойдите к верстаку."
+var message: String = "Соберите инструменты у верстака. H — найти, E — подобрать."
 var message_time: float = 12.0
 var bench: Control
 var sound: AudioStreamPlayer
@@ -47,7 +48,7 @@ var return_location: String = "workshop"
 var aim: Dictionary = {}
 
 func _ready() -> void:
-	if save_enabled: game.load_game()
+	if save_enabled and game.load_game(): message = "Калайон · " + game.clock_text()
 	if game.has_event() or not game.work.is_empty(): modal = "ledger"; section = 5
 	elif game.phase >= 3: modal = "ledger"; section = 0
 	world_view = ShopWorld.new()
@@ -62,7 +63,7 @@ func _ready() -> void:
 	get_tree().auto_accept_quit = false
 	get_window().close_requested.connect(save_and_exit)
 	resized.connect(func():
-		if modal not in ["practice","battle"]: refresh())
+		if modal not in ["practice","battle","chapter"]: refresh())
 	if "--battle-demo" in OS.get_cmdline_user_args() and modal == "" and game.battle.is_empty():
 		start_practice()
 	else: refresh()
@@ -127,7 +128,7 @@ func visit_stall(resource: String) -> void:
 func navigate(index: int) -> void:
 	# Compatibility with the scene tests and physical book links.
 	match index:
-		1: navigate_room("bench")
+		1: trigger("bench")
 		2: navigate_room("shop")
 		_: open_ledger(index)
 
@@ -148,21 +149,118 @@ func act(result: String) -> void:
 		section = 0
 	refresh()
 
+func fitting_market() -> void:
+	if not game.crates.is_empty():
+		find_crate(game.crates.front())
+		return
+	for id in State.Workshop.FITTINGS:
+		if not game.workstations[id]:
+			supply_selection = id
+			break
+	open_ledger(3)
+
+func find_crate(id: String) -> void:
+	navigate_room("workshop")
+	if game.story.step == "house" and game.phase == 0:
+		world_view.face_house_target(game)
+	else:
+		world_view.face_point(world_view.fitting_point(id))
+
+func buy_fitting(id: String) -> void:
+	var result: String = game.buy_fitting(id)
+	if id in game.crates: find_crate(id)
+	act(result)
+
 func begin_recipe(kind: int) -> void:
-	if not game.recipe_available(kind): return
+	if game.phase == 0 and game.story.step == "house":
+		trigger("story")
+		return
+	if not game.recipe_available(kind):
+		trigger("upgrade")
+		return
 	if State.Apprentice.bench_reserved(game,State.RECIPES[kind].bench_id):
 		trigger("apprentice")
 		return
 	navigate_room("bench")
 	if bench.kind != kind: bench.reset_recipe(kind)
 
+func story_choice(id: String) -> void:
+	if modal != "story": return
+	if id == "make_axe" and game.story.step == "neighbors":
+		begin_recipe(1)
+		return
+	if id == "stock" and game.story.step == "prepare":
+		trigger("bench")
+		return
+	if id == "map":
+		var target: String = game.story_marker().get("place","")
+		if target in ["zone1","zone2"] and game.story.journeys.trip_id == 0:
+			planned_zone = 1 if target == "zone1" else 2
+			selected_contract_group = 0
+			prepare_expedition = true
+		open_ledger(5)
+		return
+	var result: String = game.story_choice(id)
+	if game.story.step == "rain":
+		world_view.face_point(world_view.StoryProps.NOTICE - Vector3.UP*0.6)
+	if id == "chapter" and game.story.step == "merchant":
+		modal = "chapter"
+		act(result)
+		show_chapter()
+		return
+	if id == "warn_city":
+		modal = "ledger"
+		section = 0
+	elif game.story.step in ["voyage","dispatch"]:
+		modal = "ledger"
+		section = 5
+	elif game.story_scene().is_empty() or game.story.step == "rain" or id in ["decline","settle","license","keep_parcel","guest","hosts","share","dry","cover","soak","walk","cart"]:
+		modal = ""
+	act(result)
+
+func show_chapter() -> void:
+	var curtain := ColorRect.new()
+	curtain.color = Color("100c09")
+	curtain.modulate.a = 0
+	curtain.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(curtain)
+	var title := Label.new()
+	title.text = "Акт I  ·  Обратный рейс"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.add_theme_color_override("font_color",GOLD)
+	title.add_theme_font_size_override("font_size",36)
+	title.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	curtain.add_child(title)
+	var fade := curtain.create_tween()
+	fade.tween_property(curtain,"modulate:a",1.0,0.45)
+	fade.tween_interval(1.35)
+	fade.tween_property(curtain,"modulate:a",0.0,0.55)
+	fade.tween_callback(close_modal)
+
 func trigger(id: String) -> void:
+	if id.begins_with("install_") and id.trim_prefix("install_") in State.Workshop.FITTINGS:
+		act(game.unlock_workstation(id.trim_prefix("install_")))
+		return
 	match id:
+		"house_tools","house_stone","house_fire": act(game.story_choice(id))
+		"story":
+			if game.story.step == "house" and game.phase == 0:
+				navigate_room("workshop")
+				world_view.face_house_target(game)
+				return
+			if game.story_scene().is_empty():
+				if game.has_event() or not game.work.is_empty() or game.story.step == "voyage": open_ledger(5)
+				elif game.phase == 0: trigger("orders")
+				return
+			input_paused = false
+			modal = id
+			refresh()
 		"armor_bench": begin_recipe(3)
 		"staff_bench": begin_recipe(2)
 		"bench":
 			var kind := int(game.manual_draft.get("kind",0))
-			begin_recipe(kind if kind in [0,1] else 0)
+			begin_recipe(kind if kind in [0,1] and game.recipe_available(kind) else (0 if game.recipe_available(0) else 1))
 		"workshop","shop": navigate_room(id)
 		"crossing_map":
 			if game.crossing.contract.stage != "ready":
@@ -200,6 +298,7 @@ func refresh() -> void:
 		bench.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		bench.max_quality = game.level
 		bench.available_recipes = game.available_recipes()
+		bench.kind = bench.available_recipes.front()
 		bench.restore_draft(game.manual_draft)
 		bench.completed.connect(finish_craft)
 		bench.draft_changed.connect(store_manual_draft)
@@ -212,7 +311,7 @@ func refresh() -> void:
 		if scene == "bench" and bench.stage == "finished" and game.can_act(): bench.reset_recipe(bench.kind)
 	world_view.show_location(scene,game)
 	if scene == "bench": world_view.focus_bench(bench.kind)
-	var opaque: bool = not game.battle.is_empty() or modal == "practice" or uses_fullscreen_map() or at_market()
+	var opaque: bool = not game.battle.is_empty() or modal in ["practice","story"] or uses_fullscreen_map() or at_market()
 	world_view.render_target_update_mode = SubViewport.UPDATE_DISABLED if opaque else SubViewport.UPDATE_ALWAYS
 	management_toolbar()
 	if not game.battle.is_empty():
@@ -361,6 +460,13 @@ func at_market() -> bool:
 	return STALLS.has(modal) or (modal == "ledger" and section == 3)
 
 func show_modal() -> void:
+	if modal == "chapter": return
+	if modal == "story":
+		var path := "res://scripts/market/fair_view.gd" if game.story.step == "fair" else "res://scripts/shop/story_visit.gd"
+		var visit = load(path).new()
+		add_child(visit)
+		visit.present(self)
+		return
 	if modal == "ledger" and section == 0 and (game.phase == 3 or game.ending.has("families")):
 		var siege := SiegeVisit.new()
 		add_child(siege)
@@ -440,11 +546,14 @@ func show_modal() -> void:
 			book.preferred_item = selected_item
 			book.focused_hero = focused_hero
 			book.hero_requested.connect(func(index: int): focused_hero = index)
+			book.selected_zone = planned_zone
+			planned_zone = 0
 			book.selected_group = selected_contract_group + 1
 			book.planning = prepare_expedition
 			prepare_expedition = false
 			book.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			book.action_taken.connect(act)
+			book.story_requested.connect(trigger.bind("story"))
 			book.crossing_requested.connect(trigger)
 			book.section_requested.connect(navigate)
 			book.roster_mode_requested.connect(func(mode: String): roster_mode = mode; refresh())
@@ -587,6 +696,15 @@ func _input(event: InputEvent) -> void:
 		return
 	if not event is InputEventKey or not event.pressed or event.echo: return
 	var code: Key = event.physical_keycode if event.physical_keycode else event.keycode
+	if modal == "chapter":
+		if code in [KEY_ESCAPE,KEY_SPACE,KEY_ENTER]: close_modal()
+		get_viewport().set_input_as_handled()
+		return
+	if code == KEY_J and modal == "story": return
+	if code == KEY_H and modal == "" and world_view.is_walking() and not game.story_marker().is_empty():
+		trigger("story")
+		get_viewport().set_input_as_handled()
+		return
 	if code == KEY_B and modal == "" and (world_view.is_walking() or scene == "bench"):
 		start_practice()
 		get_viewport().set_input_as_handled()
@@ -598,7 +716,7 @@ func _input(event: InputEvent) -> void:
 			trigger("upgrade")
 		get_viewport().set_input_as_handled()
 		return
-	if code == KEY_P and modal == "" and (not game.expeditions.is_empty() or not game.trip_reports.is_empty() or State.Supply.has_caravan(game)):
+	if code == KEY_P and modal == "" and world_view.is_walking():
 		open_ledger(5)
 		get_viewport().set_input_as_handled()
 		return
@@ -671,6 +789,10 @@ func _draw() -> void:
 		caption("P · Походы   |   " + game.expedition_name(trip),Vector2(835,94),16,GOLD)
 		caption(game.trip_status(trip),Vector2(835,118),16)
 	if world_view.is_walking():
+		var marker: Dictionary = game.story_marker()
+		if not marker.is_empty() and not input_paused:
+			plaque(Rect2(18,84,290,36))
+			caption("H  ·  " + marker.label,Vector2(35,108),16,GOLD)
 		if modal == "" and not input_paused:
 			draw_circle(Vector2(640,360),2.5,Color(1,1,1,0.9))
 			if not aim.is_empty():
