@@ -56,7 +56,8 @@ func populate(game, sets: Array, selected: String) -> void:
 			var other := model.find_child("OffhandGrip",true,false)
 			if other and other.get_child_count() > 0:
 				other.get_child(0).position = Vector3(0.048,0,0.12)
-			if person.alive and hand: _rig_head(hand.get_parent(),id)
+			var head := model.find_child("HeadPivot",true,false) as Node3D
+			if person.alive and head: heads[id] = head
 			shadows[id] = _shadow()
 			var tag := _tag(person.name,id)
 			tag.tooltip_text = game.class_description(id) + "\n" + game.character_status(id)
@@ -155,17 +156,6 @@ func _gui_input(event: InputEvent) -> void:
 func _draw() -> void:
 	if viewport.is_inside_tree():
 		draw_texture_rect(viewport.get_texture(),Rect2(Vector2.ZERO,size),false)
-
-func _rig_head(model: Node3D, id: String) -> void:
-	var joint := Node3D.new()
-	joint.position.y = 1.44
-	model.add_child(joint)
-	for part in model.get_children():
-		if not part is MeshInstance3D: continue
-		var bounds: AABB = part.transform*part.get_aabb()
-		if bounds.get_center().y > 1.44 or part.name.begins_with("Braid"):
-			part.reparent(joint)
-	heads[id] = joint
 
 func _process(delta: float) -> void:
 	if not is_visible_in_tree(): return

@@ -78,6 +78,11 @@ func inspect_shield(visit: Visit, first: Dictionary, dented: bool) -> void:
 	check(shield.get_meta("visual_variant") == first.processing and shield.has_node("LightShieldBand") == (first.processing == "light"),"Same shield markings as the shop")
 	var damage := shield.get_node_or_null("DentedBrace") as MeshInstance3D
 	check((damage != null) == dented,"Dent belongs only to reinforced full rescue")
+	if first.processing == "reinforced":
+		var braces := shield.find_children("Rim*face*brace*","MeshInstance3D",true,false)
+		check(braces.size() == 2,"Both braces remain independent")
+		for brace in braces:
+			check(brace.visible == (not dented or brace.position.y < 0),"Dent replaces only the upper brace")
 	if damage:
 		check(damage.mesh.get_aabb().size.z > 0.03 and damage.mesh.get_aabb().size.x > 0.40,"Physical depth of dented reinforcement")
 		in_frame(visit,damage,damage.mesh.get_aabb().get_center())

@@ -344,16 +344,12 @@ func create_actor(unit: Dictionary) -> Node3D:
 	var bounds := Models.model_bounds(model)
 	model.scale *= (1.58 if traveller else 1.86)/maxf(0.5,bounds.size.y)
 	if enemy:
-		for part in model.find_children("*","MeshInstance3D",true,false):
-			var type := str(part.name).to_lower()
-			if "coat" in type or "tunic" in type or "shirt" in type or "body" in type or "sleeve" in type:
-				var red := StandardMaterial3D.new()
-				red.albedo_color = Color("a32925")
-				part.material_override = red
-		var cape := ground.box(model,Vector3(0,1.04,-0.23),Vector3(0.65,0.88,0.12),Color("8b2624"))
-		cape.rotation.x = 0.22
-		ground.post(model,Vector3(0,1.74,0),0.29,0.34,Color("3b3a43"),0.54,8)
-		ground.post(model,Vector3(0,1.63,0),0.31,0.07,Color("be512f"),1.0,8)
+		var uniform := model.find_child("Uniform",true,false) as MeshInstance3D
+		if uniform:
+			var red := StandardMaterial3D.new()
+			red.albedo_color = Color("a32925")
+			uniform.material_override = red
+		model.add_child(Models.load_model(Models.MODEL_ROOT+"patrol.glb"))
 	elif traveller:
 		ground.post(model,Vector3(0,1.37,0),0.23,0.105,TRACKS[id],0.87,10)
 	model.rotation.y = -1.17 if enemy else (1.13 if traveller else 0.9)

@@ -47,129 +47,135 @@
     },
     {
       "path": "characters/mira.glb",
-      "objects": 56,
+      "objects": 6,
       "triangles": 3532,
-      "bytes": 288264
+      "bytes": 207980
     },
     {
       "path": "characters/borin.glb",
-      "objects": 53,
+      "objects": 6,
       "triangles": 3372,
-      "bytes": 276632
+      "bytes": 199124
     },
     {
       "path": "characters/teya.glb",
-      "objects": 67,
+      "objects": 6,
       "triangles": 3860,
-      "bytes": 324272
+      "bytes": 229504
     },
     {
       "path": "characters/runa.glb",
-      "objects": 56,
+      "objects": 6,
       "triangles": 3532,
-      "bytes": 289420
+      "bytes": 207992
     },
     {
       "path": "characters/oswin.glb",
-      "objects": 53,
+      "objects": 6,
       "triangles": 3372,
-      "bytes": 277396
+      "bytes": 199120
     },
     {
       "path": "characters/lina.glb",
-      "objects": 67,
+      "objects": 6,
       "triangles": 3860,
-      "bytes": 323964
+      "bytes": 229512
     },
     {
       "path": "characters/daren.glb",
-      "objects": 53,
+      "objects": 6,
       "triangles": 3364,
-      "bytes": 274840
+      "bytes": 200004
     },
     {
       "path": "characters/ves.glb",
-      "objects": 52,
+      "objects": 6,
       "triangles": 3384,
-      "bytes": 274364
+      "bytes": 198984
     },
     {
       "path": "characters/ada.glb",
-      "objects": 54,
+      "objects": 6,
       "triangles": 3536,
-      "bytes": 286556
+      "bytes": 207996
     },
     {
       "path": "characters/elian.glb",
-      "objects": 52,
+      "objects": 6,
       "triangles": 3384,
-      "bytes": 276312
+      "bytes": 198996
     },
     {
       "path": "characters/nim.glb",
-      "objects": 58,
+      "objects": 6,
       "triangles": 3676,
-      "bytes": 299040
+      "bytes": 215472
     },
     {
       "path": "characters/vera.glb",
-      "objects": 54,
+      "objects": 6,
       "triangles": 3536,
-      "bytes": 286576
+      "bytes": 208004
     },
     {
       "path": "items/sword_standard.glb",
-      "objects": 11,
+      "objects": 4,
       "triangles": 454,
-      "bytes": 37036
+      "bytes": 27352
     },
     {
       "path": "items/sword_reinforced.glb",
-      "objects": 14,
+      "objects": 4,
       "triangles": 658,
-      "bytes": 55464
+      "bytes": 40196
     },
     {
       "path": "items/axe_standard.glb",
-      "objects": 5,
+      "objects": 3,
       "triangles": 204,
-      "bytes": 17264
+      "bytes": 13788
     },
     {
       "path": "items/axe_reinforced.glb",
-      "objects": 7,
+      "objects": 3,
       "triangles": 360,
-      "bytes": 29692
+      "bytes": 22428
     },
     {
       "path": "items/staff_standard.glb",
-      "objects": 10,
+      "objects": 3,
       "triangles": 412,
-      "bytes": 34140
+      "bytes": 24296
     },
     {
       "path": "items/staff_reinforced.glb",
-      "objects": 14,
+      "objects": 3,
       "triangles": 556,
-      "bytes": 44328
+      "bytes": 31748
     },
     {
       "path": "items/shield_standard.glb",
-      "objects": 18,
+      "objects": 4,
       "triangles": 836,
-      "bytes": 71012
+      "bytes": 49700
     },
     {
       "path": "items/shield_reinforced.glb",
-      "objects": 20,
+      "objects": 6,
       "triangles": 1052,
-      "bytes": 86740
+      "bytes": 62052
     },
     {
       "path": "lavka.glb",
       "objects": 464,
       "triangles": 45812,
       "bytes": 3300216
+    },
+    {
+      "path": "patrol.glb",
+      "objects": 2,
+      "triangles": 1160,
+      "bytes": 66384
     }
   ],
   "active_environment": "lavka.glb",

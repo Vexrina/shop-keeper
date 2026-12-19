@@ -87,7 +87,9 @@ func verify_layout() -> void:
 	for id in panel.stage.actors:
 		var actor: Node3D = panel.stage.actors[id]
 		check(actor.get_meta("character_id") == id and actor.get_viewport() == panel.stage.viewport,"Shared camera "+id)
-		if game.character(id).alive: check(panel.stage.heads[id].get_child_count() > 0,"Head rig "+id)
+		if game.character(id).alive:
+			var head := panel.stage.heads.get(id) as MeshInstance3D
+			check(head and head.mesh and actor.is_ancestor_of(head) and not head.rotation.is_zero_approx(),"Animated head "+id)
 		for item in game.equipment_items(id):
 			var grip := actor.find_child("OffhandGrip" if item.slot == "offhand" else "WeaponGrip",true,false)
 			check(grip.get_child_count() == 1 and grip.get_child(0).get_meta("item_id") == item.id,"Equipped ID for "+id)

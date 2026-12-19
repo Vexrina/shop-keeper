@@ -141,7 +141,14 @@ func test_shields() -> void:
 	check(board.chart.camera.projection == Camera3D.PROJECTION_PERSPECTIVE and board.chart.get_global_rect() == board.get_global_rect(),"Perspective field fills window")
 	check("Первый пассажир" not in visible_labels() and not board.fight_menu.is_visible_in_tree(),"Forecast and menu hidden by default")
 	check("Обычная пристань" in labels() and "Борин" in labels(),"Pier and active guard")
-	for foe in Field.PATROL: check(foe.intent in labels(),"Patrol intent " + foe.id)
+	for foe in Field.PATROL:
+		check(foe.intent in labels(),"Patrol intent " + foe.id)
+		var actor: Node3D = board.chart.actors[foe.id]
+		var uniform := actor.find_child("Uniform",true,false) as MeshInstance3D
+		var head := actor.find_child("HeadPivot",true,false) as MeshInstance3D
+		check(actor.find_child("GuardKit",true,false) is MeshInstance3D,"Helmet and cloak for "+foe.id)
+		check(uniform and uniform.material_override and head and not head.material_override,"Patrol tint leaves face untouched")
+	check(not board.chart.actors.borin.find_child("GuardKit",true,false),"Patrol gear stays off allied models")
 	for id in Crossing.TRAVELLERS:
 		var plan: Dictionary = board.chart.forecast.travellers[id]
 		check(Field.NAMES[id] in labels() and plan.path.back() == Field.FERRY,"Route " + id)

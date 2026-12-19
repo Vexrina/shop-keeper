@@ -10,6 +10,7 @@ from pathlib import Path
 from math import pi, sin, cos
 import json
 import random
+import sys
 import bpy
 from mathutils import Vector
 
@@ -141,13 +142,20 @@ def begin(name):
     return asset_root
 
 
-def export(relative):
+def export(relative, objects=None):
+    keep_uvs = objects is None or any(
+        node.type == 'TEX_IMAGE'
+        for obj in objects for slot in obj.material_slots if slot.material and slot.material.node_tree
+        for node in slot.material.node_tree.nodes
+    )
+    if objects is None:
+        objects = asset_objects
     for obj in scene.objects:
         obj.select_set(False)
-    for obj in asset_objects:
+    for obj in objects:
         obj.hide_set(False)
         obj.select_set(True)
-    bpy.context.view_layer.objects.active = asset_root
+    bpy.context.view_layer.objects.active = objects[0]
     path = OUT / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     enum = bpy.ops.export_scene.gltf.get_rna_type().properties['export_format'].enum_items
@@ -157,15 +165,78 @@ def export(relative):
         import io_scene_gltf2
         formats = [item[0] for item in io_scene_gltf2.get_format_items(None,bpy.context)]
     fmt = next(identifier for identifier in formats if identifier == 'GLB')
-    bpy.ops.export_scene.gltf(filepath=str(path), export_format=fmt,
+    result = bpy.ops.export_scene.gltf(filepath=str(path), export_format=fmt,
         use_selection=True, use_active_scene=True, export_yup=True, export_apply=True,
         export_animations=False, export_extras=True,
+        export_texcoords=keep_uvs,
         export_cameras=False, export_lights=False)
+    if 'FINISHED' not in result:
+        raise RuntimeError(f"Failed to export {relative}")
     tris = sum(sum(len(p.vertices)-2 for p in obj.data.polygons)
-               for obj in asset_objects if obj.type == 'MESH')
-    exports.append({"path": relative.replace('\\','/'), "objects": len(asset_objects),
+               for obj in objects if obj.type == 'MESH')
+    exports.append({"path": relative.replace('\\','/'), "objects": len(objects),
                     "triangles": tris, "bytes": path.stat().st_size})
-    print("SHOP3D EXPORTED", relative, "objects", len(asset_objects), "triangles", tris)
+    print("SHOP3D EXPORTED", relative, "objects", len(objects), "triangles", tris)
+
+
+def character_group(name):
+    if name in {"Coat", "Coat button", "Sleeve"}:
+        return "Uniform"
+    if name in {"Head", "Ear", "Eye white", "Eye", "Brow", "Nose", "Mouth", "Hair cap",
+                "Side lock", "Beard", "Braided hair", "Braid tie", "Hood back", "Hood edge",
+                "Hood crown", "Head wrap", "Wrap seam", "Leather cap", "Crest", "Forelock",
+                "Scout cap", "Cap brim"}:
+        return "HeadPivot"
+    return "Outfit"
+
+
+def item_group(name):
+    if name in {"Grip wrap", "Grip pommel", "Leather grip"}: return "Hilt"
+    if name in {"Diamond blade", "Blade fuller"}: return "Blade"
+    if name in {"Crossguard", "Guard finial"}: return "Guard"
+    if name in {"Axe head", "Head collar", "Head spike"}: return "AxeHead"
+    if name in {"Ash shaft", "Shaft leather", "Shaft brace"}: return "Handle"
+    if name in {"Carved shaft", "Knotted head", "Grip band", "Iron band"}: return "Staff"
+    if name in {"Shield core", "Core plank seam", "Core back grip"}: return "ShieldCore"
+    if name in {"Shield boss", "Boss rivet"}: return "ShieldBoss"
+    if name == "Iron rim": return "Rim"
+    # Keep the crystal and both shield braces independently selectable.
+    return None
+
+
+def export_packed(root, relative, group_for):
+    # Join linked copies so all parts stay independently editable in the source scene.
+    groups = {}
+    objects = [root]
+    for part in root.children:
+        name = group_for(part.name.split('.')[0]) if part.type == 'MESH' else None
+        if name:
+            groups.setdefault(name, []).append(part)
+        else:
+            objects.append(part)
+    temporary = []
+    try:
+        for name, parts in groups.items():
+            mesh = bpy.data.meshes.new(name)
+            combined = bpy.data.objects.new(name, mesh)
+            scene.collection.objects.link(combined)
+            combined.parent = root
+            if name == "HeadPivot":
+                combined.location.z = 1.44
+            temporary.append(combined)
+            copies = [part.copy() for part in parts]
+            for copy in copies:
+                scene.collection.objects.link(copy)
+            bpy.context.view_layer.update()
+            with bpy.context.temp_override(active_object=combined, selected_editable_objects=[combined, *copies]):
+                if 'FINISHED' not in bpy.ops.object.join():
+                    raise RuntimeError(f"Failed to join {name} for {root.name}")
+        export(relative, objects + temporary)
+    finally:
+        for obj in temporary:
+            mesh = obj.data
+            bpy.data.objects.remove(obj, do_unlink=True)
+            bpy.data.meshes.remove(mesh)
 
 
 def character(id, look, mats):
@@ -258,11 +329,12 @@ def character(id, look, mats):
         for x in [-.20,.20]: box("Hem trim",(x,-.16,.60),(.025,.03,.15),tr,.005)
     root['character_id']=id
     root['height_metres']=1.85
-    export("characters/"+id+".glb")
+    export_packed(root, f"characters/{id}.glb", character_group)
 
 
 def item_model(kind, reinforced, mats):
-    begin(kind+("_reinforced" if reinforced else "_standard"))
+    name = kind+("_reinforced" if reinforced else "_standard")
+    root = begin(name)
     steel=mats['steel']; wood=mats['wood']; dark=mats['leather']; brass=mats['brass']
     if kind=='sword':
         # Grip sits at origin, blade extends upward. Faceted bevels catch real light.
@@ -309,7 +381,44 @@ def item_model(kind, reinforced, mats):
             for z in [-.13,.21]: box("Rim face brace",(0,-.065,z),(.44,.025,.026),steel,.005)
         for x in [-.19,.19]:
             for z in [-.05,.25]: sphere("Boss rivet",(x,-.076,z),(.011,.008,.011),brass,6,4)
-    export("items/"+kind+("_reinforced" if reinforced else "_standard")+".glb")
+    export_packed(root, f"items/{name}.glb", item_group)
+
+
+def patrol_gear(mats):
+    root = begin("PatrolGear")
+    iron, brass = mats["darkmetal"], mats["brass"]
+    wool = material("Guard wool", "962d29")
+    rings_mesh("Helm", [(1.72,.207,.19,0), (1.81,.20,.18,0), (1.89,.145,.14,0),
+                        (1.94,.04,.05,0)], iron, 12)
+    rings_mesh("Helm rim", [(1.71,.222,.21,0), (1.733,.226,.214,0),
+                            (1.75,.208,.193,0)], brass, 12)
+    rings_mesh("Helm band", [(1.747,.213,.199,0), (1.793,.207,.19,0)], wool, 12)
+    for side in (-1, 1):
+        guard = box("Cheek plate", (side*.177,-.053,1.623),(.042,.119,.217),iron,.018)
+        guard.rotation_euler.x = -.24
+        sphere("Hinge", (side*.202,-.046,1.666),(.014,.028,.028),brass,8,4)
+        for angle in (.4, 1.15):
+            sphere("Stud",(side*.203*sin(angle),-.188*cos(angle),1.77),(.016,)*3,brass,6,4)
+    sphere("Cap stud",(0,0,1.94),(.048,.055,.028),brass,8,4)
+    # A pleated cloak follows the shoulders and flares away from the back of the coat.
+    folds = []
+    for z, width, depth in [(1.41,.2,.125),(1.32,.349,.19),(.89,.365,.255),(.56,.41,.335)]:
+        for j in range(-4,5):
+            t = j/4
+            folds.append((width*t,depth-.105*t*t+.029*(j%2),z+.083*t*t if z<1 else z))
+    quads = [(a,a+9,a+10,a+1) for row in range(3) for a in range(row*9,row*9+8)]
+    cloak = mesh("Cloak",folds,quads,wool)
+    solid = cloak.modifiers.new("Cloth thickness",'SOLIDIFY')
+    solid.thickness = .012
+    bpy.context.view_layer.objects.active = cloak
+    bpy.ops.object.modifier_apply(modifier=solid.name)
+    hem = [(x,y+.012,z+.046) for x,y,z in folds[-9:]]
+    for a,b in zip(hem,hem[1:]):
+        beam("Cloak trim",a,b,.012,brass,6)
+    for side in (-1,1):
+        beam("Fastening",(side*.24,.065,1.382),(side*.179,-.166,1.312),.046,wool)
+        sphere("Clasp",(side*.179,-.166,1.312),(.046,.025,.046),brass,8,4)
+    export_packed(root, "patrol.glb", lambda _: "GuardKit")
 
 
 def godot(v):
@@ -710,6 +819,32 @@ def material_palette():
     }
 
 
+def build_actors():
+    global scene
+    sources = [s for s in bpy.data.scenes if any(obj.get("character_id") for obj in s.objects)]
+    if len(sources) != 1:
+        raise RuntimeError("Open art_source/shop_keeper_3d.blend with one character scene")
+    scene = sources[0]
+    bpy.context.window.scene = scene
+    path = OUT / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf8"))
+    roots = {obj["character_id"]: obj for obj in scene.objects if "character_id" in obj}
+    for name in LOOKS:
+        export_packed(roots[name], f"characters/{name}.glb", character_group)
+    for kind in ("sword", "axe", "staff", "shield"):
+        for variant in ("standard", "reinforced"):
+            name = f"{kind}_{variant}"
+            export_packed(scene.objects[name], f"items/{name}.glb", item_group)
+    if "PatrolGear" in scene.objects:
+        export_packed(scene.objects["PatrolGear"], "patrol.glb", lambda _: "GuardKit")
+    else:
+        patrol_gear(material_palette())
+    updates = {item["path"]: item for item in exports}
+    manifest["exports"] = [updates.pop(item["path"], item) for item in manifest["exports"]]
+    manifest["exports"].extend(updates.values())
+    path.write_text(json.dumps(manifest, indent=2), encoding="utf8")
+
+
 def build_lavka():
     """Incrementally export only the continuous lavka, leaving old GLBs alone."""
     global scene
@@ -751,6 +886,7 @@ def build():
     for id,look in LOOKS.items(): character(id,look,mats)
     for kind in ['sword','axe','staff','shield']:
         for reinforced in [False,True]: item_model(kind,reinforced,mats)
+    patrol_gear(mats)
     manifest={"schema":1,"style":"original faceted craft diorama","units":"metres",
       "source_generator":"tools/build_shop_3d.py","coordinates":"Blender(x,y,z) -> Godot(x,z,-y)",
       "character_forward":"Godot +Z","character_height":1.85,
@@ -797,4 +933,7 @@ def build():
 
 
 if __name__ == '__main__':
-    build()
+    if "--actors-only" in sys.argv:
+        build_actors()
+    else:
+        build()

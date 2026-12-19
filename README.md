@@ -55,6 +55,18 @@ Godot_console.exe --headless --path . --script res://tests/crossing_joint.gd
 Godot_console.exe --headless --path . --script res://tests/slices_joint.gd
 ```
 
+### Модели персонажей и снаряжения
+
+Для обновления персонажей, оружия, щитов и формы дозора запустите Blender 5.x из корня проекта. Ключ `--actors-only` сохраняет исходный `.blend` и модели окружения без изменений.
+
+```sh
+blender --background --factory-startup --disable-autoexec art_source/shop_keeper_3d.blend --python-exit-code 1 --python tools/build_shop_3d.py -- --actors-only
+```
+
+При экспорте Blender объединяет неподвижные детали. Голова, окрашиваемая часть одежды, крепления в руках и детали для сборки на верстаке остаются отдельными. После импорта в Godot проверьте модели через `tests/three_d_smoke.gd` и `tests/bench_3d.gd`.
+
+### Сборка Windows
+
 Для сборки Windows x64 используйте PowerShell и Godot 4.7.2. Скрипт экспортирует отдельную копию проекта в режиме GL Compatibility, создаёт EXE и ZIP в `dist/` и выводит обе суммы SHA-256.
 
 ```powershell

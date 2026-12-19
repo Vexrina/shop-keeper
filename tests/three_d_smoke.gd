@@ -44,11 +44,11 @@ func capture(name: String) -> void:
 
 func test_assets() -> void:
 	var files: Array[String] = []
-	for room in ["lavka","workshop","shop","workbench","map"]: files.append("res://assets/models3d/%s.glb" % room)
+	for asset in ["lavka","workshop","shop","workbench","map","patrol"]: files.append("res://assets/models3d/%s.glb" % asset)
 	for id in State.Characters.create(): files.append("res://assets/models3d/characters/%s.glb" % id)
 	for type in Stage.ITEM_TYPES:
 		for variant in ["standard","reinforced"]: files.append("res://assets/models3d/items/%s_%s.glb" % [type,variant])
-	check(files.size() == 25,"3D assets include the unified courtyard and reusable character/item models")
+	check(files.size() == 26,"3D assets include the courtyard, patrol gear and reusable character/item models")
 	for path in files:
 		check(FileAccess.file_exists(path) and ResourceLoader.exists(path),"Exported and imported model exists: " + path)
 		var model: Node3D = Stage.load_model(path)
@@ -56,7 +56,15 @@ func test_assets() -> void:
 		if "/characters/" in path:
 			var bounds: AABB = Stage.model_bounds(model)
 			check(bounds.position.y > -0.2 and bounds.position.y < 0.25 and bounds.size.y > 1.3 and bounds.size.y < 2.5,"Character uses metre scale and feet origin: " + path)
-			check(model.find_child("WeaponGrip",true,false) != null and model.find_child("OffhandGrip",true,false) != null,"Character exports both equipment anchors: " + path)
+			var head := model.find_child("HeadPivot",true,false) as MeshInstance3D
+			var outfit := model.find_child("Outfit",true,false) as MeshInstance3D
+			var uniform := model.find_child("Uniform",true,false) as MeshInstance3D
+			check(head and head.mesh and head.position.is_equal_approx(Vector3.UP*1.44),"Head turns at the neck: "+path)
+			check(outfit and uniform and mesh_count(model) == 3,"Separate head, uniform and outfit: "+path)
+			for grip_name in ["WeaponGrip","OffhandGrip"]:
+				var grip := model.find_child(grip_name,true,false) as Node3D
+				var offset := Vector3(0.43 if grip_name == "WeaponGrip" else -0.43,0.94,0.04)
+				check(grip and head and grip.position.is_equal_approx(offset) and grip.get_parent() == head.get_parent(),"Independent hand anchor "+grip_name+": "+path)
 		model.free()
 
 func fixture():
